@@ -4,7 +4,9 @@
   "type": "module",
   "scripts": {
     "cleanup:dry": "node cleanup-guests.mjs --dry-run",
-    "cleanup": "node cleanup-guests.mjs"
+    "cleanup": "node cleanup-guests.mjs",
+    "backup": "node backup-firestore.mjs",
+    "restore": "node restore-firestore.mjs"
   },
   "dependencies": {
     "firebase-admin": "^13.0.0"
