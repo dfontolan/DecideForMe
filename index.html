@@ -16,6 +16,7 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
+  <a href="#main-content" class="skip-link">Skip to main content</a>
   <div class="app-shell" id="app-shell" data-mobile-view="decide">
     <!-- Session Expired Re-Sign-In Banner -->
     <div class="session-expired-banner hidden" id="session-expired-banner" role="status" aria-live="polite">
@@ -42,10 +43,10 @@
 
       <!-- Streak & Quick Stats Bar -->
       <div class="stats-bar" aria-label="Activity statistics">
-        <div class="stat-pill" title="Consecutive days with at least one completed activity AND all Daily Tasks completed (protected by Streak Freezes)">
-          <span class="stat-icon" aria-hidden="true">🔥</span>
+        <div class="stat-pill" id="stat-pill-streak" title="Consecutive days with at least one completed activity AND all Daily Tasks completed (protected by Streak Freezes)">
+          <span class="stat-icon" id="stat-streak-icon" aria-hidden="true">🔥</span>
           <div>
-            <span class="stat-value" id="stat-current-streak">0d</span>
+            <span class="stat-value"><span id="stat-current-streak">0d</span><span class="streak-travel-badge hidden" id="stat-streak-travel-badge" aria-label="Travel Mode active">✈️</span></span>
             <span class="stat-label">Streak <small id="stat-best-streak">(Best: 0d)</small></span>
           </div>
         </div>
@@ -160,6 +161,12 @@
             <span class="settings-btn-label">Data</span>
           </button>
           <div class="settings-dropdown hidden" id="settings-dropdown" role="menu" aria-label="Data and Backup Settings">
+            <button type="button" class="theme-option" id="btn-travel-mode" role="menuitemcheckbox" aria-checked="false">
+              <span class="theme-option-icon" aria-hidden="true">✈️</span>
+              <span class="theme-option-label">Travel Mode</span>
+              <span class="travel-menu-status" id="travel-mode-menu-status">Off</span>
+            </button>
+            <div class="menu-divider" role="separator"></div>
             <button type="button" class="theme-option" id="btn-about" role="menuitem">
               <svg class="ui-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
               <span class="theme-option-label">About</span>
@@ -248,7 +255,7 @@
     </section>
 
     <!-- Main 3-Column Dashboard Grid (Left: Activity Lists | Middle: Daily Checklist & To-Do | Right: Calendar, Date Log & Breakdown) -->
-    <main class="dashboard-grid">
+    <main class="dashboard-grid" id="main-content">
       <!-- COLUMN 1 (LEFT): Unified Lists & Activity Pool Card -->
       <section class="column-left" aria-label="Activity Lists">
         <!-- Unified Lists & Activity Pool Card -->
@@ -327,7 +334,7 @@
                 maxlength="80"
                 aria-label="Quick-add procrastination task"
               />
-              <button type="submit" class="btn btn-primary btn-xs inline-quick-add-btn" title="Add procrastination task">+</button>
+              <button type="submit" class="btn btn-primary btn-xs inline-quick-add-btn" title="Add procrastination task" aria-label="Add procrastination task">+</button>
             </form>
             <ul class="procrastination-list" id="procrastination-list">
               <!-- Populated by app.js -->
@@ -368,7 +375,7 @@
                 maxlength="80"
                 aria-label="Quick-add daily task"
               />
-              <button type="submit" class="btn btn-primary btn-xs inline-quick-add-btn" title="Add daily task">+</button>
+              <button type="submit" class="btn btn-primary btn-xs inline-quick-add-btn" title="Add daily task" aria-label="Add daily task">+</button>
             </form>
             <ul class="daily-tasks-list" id="daily-tasks-list">
               <!-- Populated by app.js -->
@@ -413,7 +420,7 @@
                 maxlength="80"
                 aria-label="Quick-add scheduled task for Today"
               />
-              <button type="submit" class="btn btn-primary btn-xs inline-quick-add-btn" title="Add task for Today">+</button>
+              <button type="submit" class="btn btn-primary btn-xs inline-quick-add-btn" title="Add task for Today" aria-label="Add task for Today">+</button>
             </form>
             <ul class="scheduled-tasks-list" id="scheduled-tasks-list">
               <!-- Populated by app.js -->
@@ -445,8 +452,8 @@
             <div class="calendar-controls">
               <!-- View Switcher: Monthly vs Weekly -->
               <div class="view-toggle-group" role="group" aria-label="Calendar view mode">
-                <button type="button" class="view-toggle-btn active" id="btn-view-month">Month</button>
-                <button type="button" class="view-toggle-btn" id="btn-view-week">Week</button>
+                <button type="button" class="view-toggle-btn active" id="btn-view-month" aria-pressed="true">Month</button>
+                <button type="button" class="view-toggle-btn" id="btn-view-week" aria-pressed="false">Week</button>
               </div>
 
               <!-- Period Navigation -->
@@ -485,9 +492,10 @@
               <div class="inspector-title-row">
                 <h4 id="inspector-date-title">Today</h4>
                 <span class="badge" id="inspector-count-badge">0 completed</span>
-                <span class="badge" id="inspector-reroll-badge" title="Re-rolls on this date">🎲 0</span>
+                <span class="badge hidden" id="inspector-reroll-badge" title="Re-rolls on this date">🎲 0</span>
                 <span class="badge badge-star hidden" id="inspector-star-badge" title="All Daily Tasks were completed on this date!">⭐ Daily Star</span>
                 <span class="badge badge-freeze hidden" id="inspector-freeze-badge" title="A Streak Freeze was automatically used on this date to protect your streak!">❄️ Streak Frozen</span>
+                <span class="badge badge-travel hidden" id="inspector-travel-badge" title="Travel Mode was active on this date — streak paused and protected">✈️ Travel Mode</span>
               </div>
             </div>
             <button type="button" class="btn btn-primary btn-sm" id="btn-toggle-quick-log">
@@ -519,7 +527,7 @@
           <div class="quick-log-drawer hidden" id="quick-log-drawer">
             <div class="quick-log-drawer-header">
               <span class="quick-log-title">Click an activity to log it to <strong id="quick-log-date-label">this date</strong>:</span>
-              <button type="button" class="btn-icon" id="btn-close-quick-log" title="Close">✕</button>
+              <button type="button" class="btn-icon" id="btn-close-quick-log" title="Close" aria-label="Close quick-log drawer">✕</button>
             </div>
             <div class="quick-log-filter-tabs" id="quick-log-filter-tabs">
               <!-- List filter pills populated by app.js -->
@@ -559,68 +567,9 @@
       </section>
     </main>
 
-    <!-- Bottom Footer (Mobile Theme & Data Menu + Subtle Credit) -->
+    <!-- Bottom Footer (Mobile Theme & Data Menu Host) -->
     <footer class="app-footer">
-      <div class="footer-data-wrap">
-        <div class="theme-picker theme-picker-up" id="theme-picker-footer">
-          <button type="button" class="btn btn-secondary btn-sm theme-picker-btn" id="btn-theme-toggle-footer" aria-haspopup="menu" aria-expanded="false" title="Select theme">
-            <span id="theme-icon-footer">🌙</span> <span id="theme-label-footer">Dark Theme</span>
-            <svg class="ui-icon theme-caret" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
-          </button>
-          <div class="theme-dropdown hidden" id="theme-dropdown-footer" role="menu" aria-label="Select theme">
-            <button type="button" class="theme-option" data-theme-value="dark" role="menuitemradio" aria-checked="true">
-              <span class="theme-option-icon">🌙</span>
-              <span class="theme-option-label">Dark Theme</span>
-              <span class="theme-option-check" aria-hidden="true">✓</span>
-            </button>
-            <button type="button" class="theme-option" data-theme-value="astrology" role="menuitemradio" aria-checked="false">
-              <span class="theme-option-icon">🔮</span>
-              <span class="theme-option-label">Astrology Theme</span>
-              <span class="theme-option-check" aria-hidden="true">✓</span>
-            </button>
-            <button type="button" class="theme-option" data-theme-value="satc" role="menuitemradio" aria-checked="false">
-              <span class="theme-option-icon">👠</span>
-              <span class="theme-option-label">Sex and the City</span>
-              <span class="theme-option-check" aria-hidden="true">✓</span>
-            </button>
-            <button type="button" class="theme-option" data-theme-value="tarot" role="menuitemradio" aria-checked="false">
-              <span class="theme-option-icon">🃏</span>
-              <span class="theme-option-label">Tarot Theme</span>
-              <span class="theme-option-check" aria-hidden="true">✓</span>
-            </button>
-            <button type="button" class="theme-option" data-theme-value="win95" role="menuitemradio" aria-checked="false">
-              <span class="theme-option-icon">🖥️</span>
-              <span class="theme-option-label">Windows 95</span>
-              <span class="theme-option-check" aria-hidden="true">✓</span>
-            </button>
-          </div>
-        </div>
-        <div class="settings-menu-wrap settings-menu-up" id="settings-menu-wrap-footer">
-          <button type="button" class="btn btn-secondary btn-sm btn-settings-toggle" id="btn-settings-toggle-footer" aria-haspopup="menu" aria-expanded="false" title="Data &amp; Backup Settings" aria-label="Data and Backup Settings">
-            <svg class="ui-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
-            <span>Data</span>
-          </button>
-          <div class="settings-dropdown hidden" id="settings-dropdown-footer" role="menu" aria-label="Data and Backup Settings">
-            <button type="button" class="theme-option" id="btn-about-footer" role="menuitem">
-              <svg class="ui-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
-              <span class="theme-option-label">About</span>
-            </button>
-            <button type="button" class="theme-option" id="btn-check-updates-footer" role="menuitem">
-              <svg class="ui-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
-              <span class="theme-option-label">Check for Updates</span>
-            </button>
-            <div class="menu-divider" role="separator"></div>
-            <button type="button" class="theme-option is-danger" id="btn-reset-data-footer" role="menuitem">
-              <svg class="ui-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>
-              <span class="theme-option-label">Reset Data</span>
-            </button>
-            <button type="button" class="theme-option is-danger hidden" id="btn-delete-account-footer" role="menuitem">
-              <svg class="ui-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="8.5" cy="7" r="4"></circle><line x1="18" y1="8" x2="23" y2="13"></line><line x1="23" y1="8" x2="18" y2="13"></line></svg>
-              <span class="theme-option-label">Delete Account</span>
-            </button>
-          </div>
-        </div>
-      </div>
+      <div class="footer-data-wrap" id="footer-data-wrap"></div>
     </footer>
 
     <!-- Sticky Mobile Bottom Navigation (<= 640px) -->
@@ -793,6 +742,21 @@
     </div>
   </div>
 
+  <!-- End Travel Mode Choice Modal -->
+  <div class="modal-backdrop hidden" id="modal-travel-end" role="dialog" aria-modal="true" aria-labelledby="modal-travel-end-title">
+    <div class="modal-card modal-travel-card">
+      <h3 id="modal-travel-end-title">✈️ End Travel Mode</h3>
+      <p class="confirm-message" id="modal-travel-end-message">
+        Do you want to end Travel Mode today (so today's Gold Star counts toward your streak) or keep today protected and resume normal tracking tomorrow?
+      </p>
+      <div class="modal-actions modal-travel-actions">
+        <button type="button" class="btn btn-ghost" id="btn-travel-end-cancel">Cancel</button>
+        <button type="button" class="btn btn-secondary" id="btn-travel-end-today">End Today</button>
+        <button type="button" class="btn btn-primary" id="btn-travel-end-tomorrow">End Tomorrow</button>
+      </div>
+    </div>
+  </div>
+
   <!-- About Modal -->
   <div class="modal-backdrop hidden" id="modal-about" role="dialog" aria-modal="true" aria-labelledby="modal-about-title">
     <div class="modal-card modal-about-card">
@@ -803,7 +767,7 @@
         <div>
           <div class="about-title-row">
             <h3 id="modal-about-title">DecideForMe</h3>
-            <span class="badge about-version-badge">v1.4 (build 90)</span>
+            <span class="badge about-version-badge">v1.4.0.95</span>
           </div>
           <p class="text-muted small">Activity Picker, Task Tracker &amp; Habit Logger</p>
         </div>
@@ -816,7 +780,7 @@
       <dl class="about-meta-list">
         <div class="about-meta-row">
           <dt>Version</dt>
-          <dd>1.4 (build 90)</dd>
+          <dd>1.4.0.95</dd>
         </div>
         <div class="about-meta-row">
           <dt>Author</dt>

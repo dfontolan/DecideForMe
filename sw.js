@@ -2,7 +2,8 @@
  * DecideForMe — Offline-First Service Worker
  */
 
-const CACHE_NAME = "decide-for-me-pwa-v90";
+const CACHE_NAME = "decide-for-me-pwa-v95";
+const FIREBASE_SDK_CACHE = "decide-for-me-firebase-sdk-v1";
 const PRECACHE_ASSETS = [
   "./",
   "./index.html",
@@ -37,7 +38,7 @@ self.addEventListener("activate", (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((key) => key !== CACHE_NAME)
+            .filter((key) => key !== CACHE_NAME && key !== FIREBASE_SDK_CACHE)
             .map((staleKey) => caches.delete(staleKey))
         )
       )
@@ -50,11 +51,35 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
 
   const url = new URL(request.url);
+
+  // Cache-first for immutable versioned Firebase SDK ESM modules on gstatic
+  if (
+    url.origin === "https://www.gstatic.com" &&
+    url.pathname.startsWith("/firebasejs/")
+  ) {
+    event.respondWith(
+      caches.open(FIREBASE_SDK_CACHE).then((cache) =>
+        cache.match(request).then((cached) => {
+          if (cached) return cached;
+          return fetch(request).then((networkResponse) => {
+            if (networkResponse && networkResponse.ok) {
+              cache.put(request, networkResponse.clone());
+            }
+            return networkResponse;
+          });
+        })
+      )
+    );
+    return;
+  }
+
   if (url.origin !== self.location.origin) return;
   if (request.cache === "no-store" || url.searchParams.has("_ts")) return;
 
+  const matchOptions = request.mode === "navigate" ? { ignoreSearch: true } : undefined;
+
   event.respondWith(
-    caches.match(request).then((cachedResponse) => {
+    caches.match(request, matchOptions).then((cachedResponse) => {
       const networkFetch = fetch(request)
         .then((networkResponse) => {
           if (
@@ -63,20 +88,28 @@ self.addEventListener("fetch", (event) => {
             networkResponse.type === "basic"
           ) {
             const responseClone = networkResponse.clone();
+            const cacheKey = request.mode === "navigate" ? "./index.html" : request;
             caches.open(CACHE_NAME).then((cache) => {
-              cache.put(request, responseClone);
+              cache.put(cacheKey, responseClone);
             });
           }
           return networkResponse;
         })
         .catch(() => {
           if (request.mode === "navigate") {
-            return caches.match("./index.html");
+            return caches.match("./index.html").then(
+              (fallback) => fallback || new Response("Offline", { status: 503, statusText: "Offline" })
+            );
           }
-          return cachedResponse;
+          return cachedResponse || new Response("", { status: 503, statusText: "Offline" });
         });
 
-      return cachedResponse || networkFetch;
+      if (cachedResponse) {
+        event.waitUntil(networkFetch.catch(() => {}));
+        return cachedResponse;
+      }
+
+      return networkFetch;
     })
   );
 });

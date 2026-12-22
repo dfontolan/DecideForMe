@@ -93,6 +93,9 @@ function getLogicalTodayStr(nowObj = new Date()) {
 }
 
 function parseLocalDateStr(dateStr) {
+  if (typeof dateStr !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    return getLogicalTodayDate();
+  }
   const [y, m, d] = dateStr.split("-").map(Number);
   return new Date(y, m - 1, d);
 }
@@ -165,6 +168,8 @@ function createDefaultState() {
     procrastinationTasks: [], // One-time procrastination tasks (vanish next day after completion)
     dailyStarsByDate: {}, // { "YYYY-MM-DD": true }
     dailyNotesByDate: {}, // { "YYYY-MM-DD": string }
+    travelMode: false, // Ongoing Travel Mode toggle (extends to each new day at 3:00 AM)
+    travelDatesByDate: {}, // { "YYYY-MM-DD": true }
     collapsedCards: {
       activityLists: false,
       dailyTasks: false,
@@ -215,10 +220,10 @@ let state = loadState();
 let selectedListModalColor = PALETTE[0];
 let selectedModalWeight = 1;
 let isRolling = false;
+let rollTimerId = null;
 let completingDecisionSnapshot = null;
 let completingDecisionTimers = [];
 let winnerAuraTimer = null;
-let modalMode = "create"; // "create" | "rename"
 let draggedListId = null;
 let quickLogFilterListId = "ALL";
 let pendingConfirmAction = null;
@@ -231,6 +236,15 @@ let inlineSubtaskTaskId = null;
 let openCalendarPopoverDate = null;
 let scheduledViewMode = "today"; // "today" | "upcoming"
 let editingScheduledTaskId = null;
+let stateVersion = 0;
+let streakCache = { key: "", result: null };
+let lastAppliedTheme = null;
+
+function invalidateStreakCache() {
+  stateVersion++;
+  streakCache.key = "";
+  streakCache.result = null;
+}
 
 // Calendar navigation state (initialized to logical today)
 const initialLogicalToday = getLogicalTodayDate();
@@ -238,11 +252,20 @@ let calYear = initialLogicalToday.getFullYear();
 let calMonth = initialLogicalToday.getMonth(); // 0-indexed
 let selectedDateStr = getLogicalTodayStr();
 
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+function sanitizeHexColor(color, fallback = PALETTE[0]) {
+  if (typeof color === "string" && HEX_COLOR_RE.test(color.trim())) {
+    return color.trim();
+  }
+  return typeof fallback === "string" && HEX_COLOR_RE.test(fallback.trim())
+    ? fallback.trim()
+    : PALETTE[0];
+}
+
 function normalizeLists(lists) {
   lists.forEach((list, idx) => {
-    if (!list.color) {
-      list.color = PALETTE[idx % PALETTE.length];
-    }
+    list.color = sanitizeHexColor(list.color, PALETTE[idx % PALETTE.length]);
     if (Array.isArray(list.items)) {
       list.items.forEach((item) => {
         item.weight = normalizeWeight(item.weight);
@@ -341,7 +364,9 @@ function normalizeLoadedState(parsed) {
   if (!parsed || !Array.isArray(parsed.lists) || parsed.lists.length === 0) {
     return createDefaultState();
   }
-  parsed.logs = Array.isArray(parsed.logs) ? parsed.logs : [];
+  parsed.logs = Array.isArray(parsed.logs)
+    ? parsed.logs.map((log) => (log && typeof log === "object" ? { ...log, color: sanitizeHexColor(log.color) } : log)).filter(Boolean)
+    : [];
   parsed.theme = normalizeTheme(parsed.theme);
   parsed.calendarView = parsed.calendarView === "week" ? "week" : "month";
   parsed.rerollsByDate =
@@ -365,6 +390,11 @@ function normalizeLoadedState(parsed) {
     parsed.dailyNotesByDate && typeof parsed.dailyNotesByDate === "object"
       ? parsed.dailyNotesByDate
       : {};
+  parsed.travelMode = Boolean(parsed.travelMode);
+  parsed.travelDatesByDate =
+    parsed.travelDatesByDate && typeof parsed.travelDatesByDate === "object"
+      ? parsed.travelDatesByDate
+      : {};
   parsed.collapsedCards = {
     activityLists: Boolean(parsed.collapsedCards && parsed.collapsedCards.activityLists),
     dailyTasks: Boolean(parsed.collapsedCards && parsed.collapsedCards.dailyTasks),
@@ -377,10 +407,10 @@ function normalizeLoadedState(parsed) {
   };
 
   if (parsed.templateVersion !== TEMPLATE_VERSION) {
-    parsed.lists = createDefaultLists();
+    if (!Array.isArray(parsed.lists) || parsed.lists.length === 0) {
+      parsed.lists = createDefaultLists();
+    }
     parsed.templateVersion = TEMPLATE_VERSION;
-    parsed.activeDecision = null;
-    localStorage.setItem(getStorageKeyForScope(), JSON.stringify(parsed));
   }
 
   parsed.deletedIds = pruneDeletedIds(parsed.deletedIds);
@@ -398,9 +428,19 @@ function normalizeLoadedState(parsed) {
     parsed.scheduledTasks = parsed.scheduledTasks.filter((t) => !isDeleted(t.id));
     parsed.procrastinationTasks = parsed.procrastinationTasks.filter((t) => !isDeleted(t.id));
     parsed.logs = parsed.logs.filter((l) => !isDeleted(l.id));
+    Object.keys(parsed.travelDatesByDate).forEach((dStr) => {
+      if (isDeleted(`travel_${dStr}`)) {
+        delete parsed.travelDatesByDate[dStr];
+      }
+    });
     if (parsed.lists.length === 0) {
       parsed.lists = createDefaultLists();
     }
+  }
+
+  if (parsed.travelMode) {
+    const todayStr = getLogicalTodayStr();
+    parsed.travelDatesByDate[todayStr] = true;
   }
 
   normalizeLists(parsed.lists);
@@ -497,13 +537,23 @@ function syncSocialStarSummaryIfChanged() {
   window.DecideForMeSocial.syncDailyStarStatus(summary);
 }
 
-function saveState(skipCloud = false) {
+function saveState(skipCloud = false, { uiOnly = false } = {}) {
+  if (!uiOnly) {
+    invalidateStreakCache();
+  }
   try {
     localStorage.setItem(getStorageKeyForScope(), JSON.stringify(state));
-    if (!skipCloud && window.DecideForMeCloud && typeof window.DecideForMeCloud.scheduleSave === "function") {
+    if (
+      !uiOnly &&
+      !skipCloud &&
+      window.DecideForMeCloud &&
+      typeof window.DecideForMeCloud.scheduleSave === "function"
+    ) {
       window.DecideForMeCloud.scheduleSave(state);
     }
-    syncSocialStarSummaryIfChanged();
+    if (!uiOnly) {
+      syncSocialStarSummaryIfChanged();
+    }
   } catch (err) {
     console.error("Failed to save state:", err);
   }
@@ -566,6 +616,28 @@ function checkAndPerformDailyReset(shouldRender = false) {
     }
     state.procrastinationTasks = (state.procrastinationTasks || []).filter((t) => !t.doneToday);
 
+    // If Travel Mode is ON, backfill all days between lastDailyResetDate and currentLogicalToday
+    if (state.travelMode) {
+      if (!state.travelDatesByDate || typeof state.travelDatesByDate !== "object") {
+        state.travelDatesByDate = {};
+      }
+      const startObj = parseLocalDateStr(state.lastDailyResetDate);
+      const endObj = parseLocalDateStr(currentLogicalToday);
+      if (startObj <= endObj) {
+        const cursor = new Date(startObj.getFullYear(), startObj.getMonth(), startObj.getDate());
+        let steps = 0;
+        while (cursor <= endObj && steps < 366) {
+          const dStr = toLocalDateStr(cursor);
+          state.travelDatesByDate[dStr] = true;
+          clearDeletedIds(`travel_${dStr}`);
+          cursor.setDate(cursor.getDate() + 1);
+          steps++;
+        }
+      }
+      state.travelDatesByDate[currentLogicalToday] = true;
+      clearDeletedIds(`travel_${currentLogicalToday}`);
+    }
+
     state.activeDecision = null;
     state.lastDailyResetDate = currentLogicalToday;
 
@@ -581,7 +653,9 @@ function checkAndPerformDailyReset(shouldRender = false) {
       const yesterdayObj = getLogicalTodayDate();
       yesterdayObj.setDate(yesterdayObj.getDate() - 1);
       const yesterdayStr = toLocalDateStr(yesterdayObj);
-      if (frozenDates.has(yesterdayStr)) {
+      if (state.travelMode && isTravelDate(yesterdayStr)) {
+        showToast("✈️ Travel Mode active — your streak is paused and safe!");
+      } else if (frozenDates.has(yesterdayStr)) {
         showToast(
           `❄️ Streak Freeze used for yesterday! Your streak is safe (${availableFreezes}/${MAX_STREAK_FREEZES} freezes left).`
         );
@@ -684,6 +758,14 @@ function areAllScheduledTasksDoneForDate(dateStr) {
   return dueTasks.length === 0 || dueTasks.every((t) => isScheduledTaskDoneOnDate(t, dateStr));
 }
 
+function isTravelDate(dateStr) {
+  return Boolean(state.travelDatesByDate && state.travelDatesByDate[dateStr]);
+}
+
+function isTravelActiveToday() {
+  return Boolean(state.travelMode || isTravelDate(getLogicalTodayStr()));
+}
+
 function getStarStatusForDate(dateStr, hasActivity) {
   const hasDailyTasksDone = Boolean(state.dailyStarsByDate[dateStr]);
   const scheduledDone = areAllScheduledTasksDoneForDate(dateStr);
@@ -694,12 +776,24 @@ function getStarStatusForDate(dateStr, hasActivity) {
 }
 
 function computeStreakAndFreezes(nowObj = new Date()) {
+  const cacheKey = `${stateVersion}|${getLogicalTodayStr(nowObj)}`;
+  if (streakCache.key === cacheKey && streakCache.result) {
+    return streakCache.result;
+  }
+
   const requireDailyStar = state.dailyTasks.length > 0;
+  const travelDates = new Set(
+    Object.keys(state.travelDatesByDate || {}).filter(
+      (dStr) => Boolean(state.travelDatesByDate[dStr]) && /^\d{4}-\d{2}-\d{2}$/.test(dStr)
+    )
+  );
+  const travelBridgeDates = new Set();
   const qualifyingDates = Array.from(
     new Set(
       state.logs
         .map((l) => l.date)
         .filter((dStr) => {
+          if (travelDates.has(dStr)) return false;
           const dailyOk = !requireDailyStar || Boolean(state.dailyStarsByDate[dStr]);
           return dailyOk && areAllScheduledTasksDoneForDate(dStr);
         })
@@ -710,22 +804,49 @@ function computeStreakAndFreezes(nowObj = new Date()) {
   const streakDayNumByDate = new Map();
 
   if (qualifyingDates.length === 0) {
-    return {
+    const emptyResult = {
       currentStreak: 0,
       bestStreak: 0,
       availableFreezes: 0,
       consecutiveActive: 0,
       frozenDates,
+      travelDates,
+      travelBridgeDates,
       qualifyingSet,
       streakChainSet: new Set(),
       streakDayNumByDate
     };
+    streakCache = { key: cacheKey, result: emptyResult };
+    return emptyResult;
   }
 
   const todayObj = getLogicalTodayDate(nowObj);
   const todayStr = toLocalDateStr(todayObj);
-  const firstDateObj = parseLocalDateStr(qualifyingDates[0]);
-  const lastQualifyingObj = parseLocalDateStr(qualifyingDates[qualifyingDates.length - 1]);
+  const minAllowedDate = new Date(todayObj.getFullYear() - 10, todayObj.getMonth(), todayObj.getDate());
+  const maxAllowedDate = new Date(todayObj.getFullYear() + 1, todayObj.getMonth(), todayObj.getDate());
+  const validQualifyingDates = qualifyingDates.filter((dStr) => {
+    if (typeof dStr !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(dStr)) return false;
+    const d = parseLocalDateStr(dStr);
+    return d >= minAllowedDate && d <= maxAllowedDate;
+  });
+  if (validQualifyingDates.length === 0) {
+    const emptyResult = {
+      currentStreak: 0,
+      bestStreak: 0,
+      availableFreezes: 0,
+      consecutiveActive: 0,
+      frozenDates,
+      travelDates,
+      travelBridgeDates,
+      qualifyingSet,
+      streakChainSet: new Set(),
+      streakDayNumByDate
+    };
+    streakCache = { key: cacheKey, result: emptyResult };
+    return emptyResult;
+  }
+  const firstDateObj = parseLocalDateStr(validQualifyingDates[0]);
+  const lastQualifyingObj = parseLocalDateStr(validQualifyingDates[validQualifyingDates.length - 1]);
   const endDateObj = lastQualifyingObj > todayObj ? lastQualifyingObj : todayObj;
 
   let currentStreak = 0;
@@ -742,7 +863,14 @@ function computeStreakAndFreezes(nowObj = new Date()) {
   while (cursor <= endDateObj) {
     const dStr = toLocalDateStr(cursor);
 
-    if (qualifyingSet.has(dStr)) {
+    if (travelDates.has(dStr)) {
+      // Travel Mode day: streak paused, no freeze consumed, freeze progress reset to 0/3d
+      consecutiveActive = 0;
+      if (currentStreak > 0) {
+        travelBridgeDates.add(dStr);
+        streakDayNumByDate.set(dStr, currentStreak);
+      }
+    } else if (qualifyingSet.has(dStr)) {
       currentStreak++;
       consecutiveActive++;
       streakDayNumByDate.set(dStr, currentStreak);
@@ -772,18 +900,22 @@ function computeStreakAndFreezes(nowObj = new Date()) {
     cursor.setDate(cursor.getDate() + 1);
   }
 
-  const streakChainSet = new Set([...qualifyingSet, ...frozenDates]);
+  const streakChainSet = new Set([...qualifyingSet, ...frozenDates, ...travelBridgeDates]);
 
-  return {
+  const result = {
     currentStreak,
     bestStreak,
     availableFreezes,
     consecutiveActive,
     frozenDates,
+    travelDates,
+    travelBridgeDates,
     qualifyingSet,
     streakChainSet,
     streakDayNumByDate
   };
+  streakCache = { key: cacheKey, result };
+  return result;
 }
 
 function announceFreezeIfEarned(prevFreezes) {
@@ -810,13 +942,19 @@ function evaluateTodayDailyStar(announceIfEarned = false) {
 
   if (allDailyTasksDone) {
     state.dailyStarsByDate[todayStr] = true;
+    clearDeletedIds(`star_${todayStr}`);
     if (!hadDailyTasksDone && announceIfEarned) {
       const earnedGold = hasActivityLoggedToday && scheduledDoneToday;
+      const starType = earnedGold ? "gold" : scheduledDoneToday ? "silver" : "bronze";
       trackAnalyticsEvent("daily_star_earned", {
-        star_type: earnedGold ? "gold" : "silver"
+        star_type: starType
       });
       if (earnedGold) {
-        showToast("⭐ Gold Daily Star earned! All Daily Tasks, Scheduled Tasks + Activity completed today!");
+        showToast(
+          isTravelDate(todayStr)
+            ? "⭐ Gold Daily Star earned! (✈️ Travel Mode active — streak paused)"
+            : "⭐ Gold Daily Star earned! All Daily Tasks, Scheduled Tasks + Activity completed today!"
+        );
       } else if (scheduledDoneToday && !hasActivityLoggedToday) {
         showToast("★ Silver Star earned! Complete an activity today to upgrade to a Gold Star & streak!");
       } else if (!scheduledDoneToday) {
@@ -824,6 +962,9 @@ function evaluateTodayDailyStar(announceIfEarned = false) {
       }
     }
   } else {
+    if (state.dailyStarsByDate[todayStr]) {
+      recordDeletedIds(`star_${todayStr}`);
+    }
     delete state.dailyStarsByDate[todayStr];
   }
 }
@@ -972,11 +1113,12 @@ function getActiveHeroPool() {
 function getListColor(listId, fallback = PALETTE[0]) {
   if (listId === PROCRASTINATION_LIST_ID) return PROCRASTINATION_LIST_COLOR;
   const list = state.lists.find((l) => l.id === listId);
-  return (list && list.color) || fallback;
+  return sanitizeHexColor((list && list.color) || fallback, fallback);
 }
 
 function syncListColorReferences(list) {
-  const listColor = list.color || PALETTE[0];
+  const listColor = sanitizeHexColor(list.color);
+  list.color = listColor;
   state.logs.forEach((log) => {
     if (log.listId === list.id) {
       log.color = listColor;
@@ -1209,6 +1351,22 @@ function collectPendingModalSubtasks() {
   return pendingModalSubtasks.slice();
 }
 
+let lastModalTriggerEl = null;
+
+function rememberModalTrigger() {
+  if (document.activeElement && document.activeElement !== document.body) {
+    lastModalTriggerEl = document.activeElement;
+  }
+}
+
+function restoreModalFocus() {
+  const el = lastModalTriggerEl;
+  lastModalTriggerEl = null;
+  if (el && typeof el.focus === "function" && document.contains(el)) {
+    el.focus();
+  }
+}
+
 // Input / Rename Pop-up Modal
 function openInputModal({
   title,
@@ -1277,6 +1435,7 @@ function openInputModal({
   if (addAnotherBtn) addAnotherBtn.classList.toggle("hidden", !showAddAnother);
 
   pendingInputAction = onSave;
+  rememberModalTrigger();
   const modalEl = document.getElementById("modal-list");
   const isLargeModal = Boolean(
     showColorPicker || showWeightPicker || showDailyTaskToggle || showSubtasksEditor
@@ -1298,25 +1457,31 @@ function closeInputModal() {
   const modalEl = document.getElementById("modal-list");
   modalEl.classList.add("hidden");
   modalEl.classList.remove("modal-top");
+  restoreModalFocus();
 }
 
 // Confirmation Pop-up Modal
 function openConfirmModal(title, message, onConfirm) {
+  rememberModalTrigger();
   document.getElementById("modal-confirm-title").textContent = title;
   document.getElementById("modal-confirm-message").textContent = message;
   pendingConfirmAction = onConfirm;
   document.getElementById("modal-confirm").classList.remove("hidden");
+  document.getElementById("btn-confirm-cancel")?.focus();
 }
 
 function closeConfirmModal() {
   pendingConfirmAction = null;
   document.getElementById("modal-confirm").classList.add("hidden");
+  restoreModalFocus();
 }
 
 function openAboutModal() {
   const modal = document.getElementById("modal-about");
   if (modal) {
+    rememberModalTrigger();
     modal.classList.remove("hidden");
+    document.getElementById("btn-about-close")?.focus();
   }
 }
 
@@ -1324,6 +1489,7 @@ function closeAboutModal() {
   const modal = document.getElementById("modal-about");
   if (modal) {
     modal.classList.add("hidden");
+    restoreModalFocus();
   }
 }
 
@@ -1640,7 +1806,9 @@ function applyThemeCopy() {
         ? "Draw a Card!"
         : win95
           ? "Run Decide.exe"
-          : "Decide For Me!";
+          : satc
+            ? "Pick My Next Move!"
+            : "Decide For Me!";
   }
 
   const rollingDiceIcon = document.getElementById("rolling-dice-icon");
@@ -1675,21 +1843,33 @@ function applyThemeCopy() {
   }
 
   const sectionLabels = [
-    ["section-label-activity-lists", "✨ Sacred Scrolls", "🃏 The Deck", "📁 Activity Lists", "Activity Lists"],
-    ["section-label-daily-tasks", "🕯️ Daily Rituals", "🕯️ Daily Spread", "📋 Daily Checklist", "Daily Checklist"],
-    ["section-label-scheduled-tasks", "📜 To-Do & Schedule", "📜 To-Do & Schedule", "🗓️ To-Do & Schedule", "To-Do & Schedule"],
-    ["section-label-procrastination", "🕳️ The Void (Procrastination)", "🌑 Reversed Cards (Procrastination)", "🗑️ Recycle Bin (Procrastination)", "Procrastination List"]
+    ["section-label-activity-lists", "✨ Sacred Scrolls", "🃏 The Deck", "📁 Activity Lists", "👠 Activity Lists", "Activity Lists"],
+    ["section-label-daily-tasks", "🕯️ Daily Rituals", "🕯️ Daily Spread", "📋 Daily Checklist", "🍸 Daily Checklist", "Daily Checklist"],
+    ["section-label-scheduled-tasks", "📜 To-Do & Schedule", "📜 To-Do & Schedule", "🗓️ To-Do & Schedule", "📅 To-Do & Schedule", "To-Do & Schedule"],
+    ["section-label-procrastination", "🕳️ The Void (Procrastination)", "🌑 Reversed Cards (Procrastination)", "🗑️ Recycle Bin (Procrastination)", "💅 Procrastination List", "Procrastination List"]
   ];
-  sectionLabels.forEach(([id, astroText, tarotText, win95Text, darkText]) => {
+  sectionLabels.forEach(([id, astroText, tarotText, win95Text, satcText, darkText]) => {
     const el = document.getElementById(id);
     if (el) {
-      el.textContent = astro ? astroText : tarot ? tarotText : win95 ? win95Text : darkText;
+      el.textContent = astro
+        ? astroText
+        : tarot
+          ? tarotText
+          : win95
+            ? win95Text
+            : satc
+              ? satcText
+              : darkText;
     }
   });
 }
 
-function applyTheme() {
+function applyTheme(force = false) {
   state.theme = normalizeTheme(state.theme);
+  if (!force && lastAppliedTheme === state.theme) {
+    return;
+  }
+  lastAppliedTheme = state.theme;
   document.documentElement.setAttribute("data-theme", state.theme);
   const currentThemeMeta =
     state.theme === "astrology"
@@ -1708,14 +1888,6 @@ function applyTheme() {
   const label = document.getElementById("theme-label");
   if (label) {
     label.textContent = currentThemeMeta.label;
-  }
-  const footerIcon = document.getElementById("theme-icon-footer");
-  if (footerIcon) {
-    footerIcon.textContent = currentThemeMeta.icon;
-  }
-  const footerLabel = document.getElementById("theme-label-footer");
-  if (footerLabel) {
-    footerLabel.textContent = currentThemeMeta.label;
   }
   document.querySelectorAll(".theme-option").forEach((opt) => {
     const isActive = opt.dataset.themeValue === state.theme;
@@ -1999,7 +2171,7 @@ function renderListTabs() {
     btn.dataset.listId = list.id;
     btn.ariaSelected = list.id === state.activeListId ? "true" : "false";
     btn.className = `list-tab ${list.id === state.activeListId ? "active" : ""}`;
-    const listColor = list.color || PALETTE[0];
+    const listColor = sanitizeHexColor(list.color, PALETTE[0]);
     btn.style.setProperty("--tab-list-color", listColor);
     btn.innerHTML = `
       <span class="drag-grip" title="Drag to reorder list" aria-hidden="true">⠿</span>
@@ -2025,89 +2197,6 @@ function renderListTabs() {
         </button>
       </span>
     `;
-
-    btn.addEventListener("click", (e) => {
-      if (e.target.closest(".list-tab-actions")) return;
-      if (isRolling) return;
-      state.activeListId = list.id;
-      saveState();
-      renderAll();
-    });
-
-    btn.addEventListener("keydown", (e) => {
-      if (e.target !== btn) return;
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        if (isRolling) return;
-        state.activeListId = list.id;
-        saveState();
-        renderAll();
-      }
-    });
-
-    const editBtn = btn.querySelector(".edit-list-btn");
-    if (editBtn) {
-      editBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        openInputModal({
-          title: "Rename List",
-          label: "List Name",
-          initialValue: list.name,
-          placeholder: "Enter list name...",
-          showColorPicker: true,
-          initialColor: list.color || PALETTE[0],
-          onSave: (name, color) => {
-            list.name = name;
-            list.color = color;
-            if (state.activeDecision && state.activeDecision.listId === list.id) {
-              state.activeDecision.listName = name;
-            }
-            syncListColorReferences(list);
-            saveState();
-            renderAll();
-            showToast(`Updated list "${name}"`);
-          }
-        });
-      });
-    }
-
-    const deleteBtn = btn.querySelector(".delete-list-btn");
-    if (deleteBtn) {
-      deleteBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        if (state.lists.length <= 1) return;
-        openConfirmModal(
-          "Delete List",
-          `Are you sure you want to delete list "${list.name}" and its items? (Past calendar logs will be kept)`,
-          () => {
-            const linkedDailyIds = (list.items || [])
-              .map((item) => findDailyTaskForActivity(item))
-              .filter(Boolean)
-              .map((t) => t.id);
-            if (linkedDailyIds.length > 0) {
-              const linkedSet = new Set(linkedDailyIds);
-              state.dailyTasks = state.dailyTasks.filter((t) => !linkedSet.has(t.id));
-            }
-            recordDeletedIds(
-              list.id,
-              ...(list.items || []).map((i) => i.id),
-              ...linkedDailyIds
-            );
-            state.lists = state.lists.filter((l) => l.id !== list.id);
-            if (state.activeListId === list.id) {
-              state.activeListId = state.lists[0].id;
-            }
-            if (state.activeDecision && state.activeDecision.listId === list.id) {
-              state.activeDecision = null;
-            }
-            evaluateTodayDailyStar(false);
-            saveState();
-            renderAll();
-            showToast(`Deleted list "${list.name}"`);
-          }
-        );
-      });
-    }
 
     btn.addEventListener("dragstart", (e) => {
       draggedListId = list.id;
@@ -2180,13 +2269,14 @@ function renderHeroListSwitcherButtons(containerEl, activePool) {
 
   state.lists.forEach((list) => {
     const isActive = !isProcrastActive && selectedIds.includes(list.id);
-    const listColor = list.color || PALETTE[0];
+    const listColor = sanitizeHexColor(list.color, PALETTE[0]);
     const totalCount = list.items.length;
     const checkedCount = list.items.filter((i) => i.checked).length;
 
     const btn = document.createElement("button");
     btn.type = "button";
     btn.role = "tab";
+    btn.dataset.heroListId = list.id;
     btn.ariaSelected = isActive ? "true" : "false";
     btn.className = `hero-list-btn ${isActive ? "active" : ""}`;
     btn.style.setProperty("--pill-list-color", listColor);
@@ -2195,29 +2285,6 @@ function renderHeroListSwitcherButtons(containerEl, activePool) {
       <span>${escapeHtml(list.name)}</span>
       <span class="hero-count-pill">${checkedCount}/${totalCount} ready</span>
     `;
-    btn.addEventListener("click", () => {
-      if (isRolling) return;
-      const current = getHeroSelectedIds();
-      if (current.includes(PROCRASTINATION_LIST_ID)) {
-        state.heroListIds = [list.id];
-        state.activeListId = list.id;
-      } else if (current.includes(list.id)) {
-        if (current.length > 1) {
-          const nextIds = current.filter((id) => id !== list.id);
-          state.heroListIds = nextIds;
-          if (!nextIds.includes(state.activeListId)) {
-            state.activeListId = nextIds[nextIds.length - 1];
-          }
-        } else {
-          state.activeListId = list.id;
-        }
-      } else {
-        state.heroListIds = [...current, list.id];
-        state.activeListId = list.id;
-      }
-      saveState();
-      renderAll();
-    });
     containerEl.appendChild(btn);
   });
 
@@ -2233,6 +2300,7 @@ function renderHeroListSwitcherButtons(containerEl, activePool) {
   const pBtn = document.createElement("button");
   pBtn.type = "button";
   pBtn.role = "tab";
+  pBtn.dataset.heroListId = PROCRASTINATION_LIST_ID;
   pBtn.ariaSelected = isProcrastActive ? "true" : "false";
   pBtn.className = `hero-list-btn is-procrastination ${isProcrastActive ? "active" : ""}`;
   pBtn.style.setProperty("--pill-list-color", PROCRASTINATION_LIST_COLOR);
@@ -2241,12 +2309,6 @@ function renderHeroListSwitcherButtons(containerEl, activePool) {
     <span>Procrastination List</span>
     <span class="hero-count-pill">${pendingCount} pending</span>
   `;
-  pBtn.addEventListener("click", () => {
-    if (isRolling) return;
-    state.heroListIds = [PROCRASTINATION_LIST_ID];
-    saveState();
-    renderAll();
-  });
   containerEl.appendChild(pBtn);
 }
 
@@ -2268,13 +2330,16 @@ function renderDecisionCard() {
   const candidatePillsEl = document.getElementById("hero-candidate-pills");
   if (candidatePillsEl) {
     if (checkedItems.length === 0) {
-      candidatePillsEl.innerHTML = `<span class="hero-empty-hint">No activities checked in this list yet — check some below to roll!</span>`;
+      const emptyMsg = activeList.isProcrastination
+        ? "No pending procrastination tasks — add one below to roll!"
+        : "No activities checked in this list yet — check some below to roll!";
+      candidatePillsEl.innerHTML = `<span class="hero-empty-hint">${emptyMsg}</span>`;
     } else {
       candidatePillsEl.innerHTML = checkedItems
         .map((item) => {
           const weight = normalizeWeight(item.weight);
           const dotHtml = activeList.isMultiList
-            ? `<span class="color-dot" style="background-color: ${item.listColor || activeListColor}"></span>`
+            ? `<span class="color-dot" style="background-color: ${sanitizeHexColor(item.listColor, activeListColor)}"></span>`
             : "";
           const weightHtml = weight > 1 ? `<span class="hero-chip-weight" data-weight="${weight}">${weight}x</span>` : "";
           if (activeList.isProcrastination) {
@@ -2482,7 +2547,6 @@ function renderActivityPool() {
   listEl.classList.toggle("is-editing", isEditingActivities);
   listEl.innerHTML = "";
 
-  const editActivitiesBtn = document.getElementById("btn-edit-activities");
   syncEditModeButton("btn-edit-activities", "btn-edit-activities-label", isEditingActivities);
 
   const listTabsEl = document.getElementById("list-tabs");
@@ -3488,7 +3552,6 @@ function triggerDecisionRoll(isReroll = false) {
   let nextRerollCount = 0;
 
   if (isReroll) {
-    state.rerollsByDate[todayStr] = (Number(state.rerollsByDate[todayStr]) || 0) + 1;
     nextRerollCount = (state.activeDecision ? Number(state.activeDecision.rerolls) || 0 : 0) + 1;
   }
 
@@ -3571,6 +3634,9 @@ function triggerDecisionRoll(isReroll = false) {
       : "single_list";
 
   if (allCheckedCount === 1 && !hitHiddenProcrastination) {
+    if (isReroll) {
+      state.rerollsByDate[todayStr] = (Number(state.rerollsByDate[todayStr]) || 0) + 1;
+    }
     state.activeDecision = decisionPayload;
     saveState();
     trackAnalyticsEvent("decide_spin", {
@@ -3584,6 +3650,7 @@ function triggerDecisionRoll(isReroll = false) {
   }
 
   // Animate Decelerating Slot Reel + Synchronized List Highlight Sweep
+  cancelActiveRoll();
   isRolling = true;
   renderDecisionCard();
 
@@ -3592,6 +3659,7 @@ function triggerDecisionRoll(isReroll = false) {
   const tickSequence = buildRollTickSequence(checkedPool, chosen, rollDelays.length);
 
   const runTick = (stepIndex) => {
+    if (!isRolling) return;
     const tickItem = tickSequence[stepIndex];
     slotText.textContent = tickItem.title;
     slotText.classList.remove("slot-locked", "slot-tick");
@@ -3603,10 +3671,15 @@ function triggerDecisionRoll(isReroll = false) {
     if (stepIndex >= rollDelays.length - 1) {
       slotText.classList.add("slot-locked");
 
-      setTimeout(() => {
+      rollTimerId = setTimeout(() => {
+        rollTimerId = null;
+        if (!isRolling) return;
         clearSweepingHighlight();
         slotText.classList.remove("slot-locked", "slot-tick");
         isRolling = false;
+        if (isReroll) {
+          state.rerollsByDate[todayStr] = (Number(state.rerollsByDate[todayStr]) || 0) + 1;
+        }
         state.activeDecision = decisionPayload;
         saveState();
         trackAnalyticsEvent("decide_spin", {
@@ -3625,10 +3698,25 @@ function triggerDecisionRoll(isReroll = false) {
       return;
     }
 
-    setTimeout(() => runTick(stepIndex + 1), rollDelays[stepIndex]);
+    rollTimerId = setTimeout(() => runTick(stepIndex + 1), rollDelays[stepIndex]);
   };
 
   runTick(0);
+}
+
+function cancelActiveRoll() {
+  if (rollTimerId !== null) {
+    clearTimeout(rollTimerId);
+    rollTimerId = null;
+  }
+  if (isRolling) {
+    isRolling = false;
+    clearSweepingHighlight();
+    const slotText = document.getElementById("rolling-slot-text");
+    if (slotText) {
+      slotText.classList.remove("slot-locked", "slot-tick");
+    }
+  }
 }
 
 /**
@@ -3729,7 +3817,7 @@ function logActivityCompletion(item, list, dateStr = getLogicalTodayStr(), origi
   } else if (
     dateStr === todayStr &&
     todayStarAfter &&
-    todayStarAfter.hasSilverStar &&
+    todayStarAfter.hasBronzeStar &&
     !todayStarAfter.scheduledDone
   ) {
     showToast(`Completed "${item.title}"! Finish today's To-Do & Schedule tasks for a Gold Star!`);
@@ -3759,8 +3847,12 @@ function renderCalendar() {
   hideCalendarTooltip();
 
   const isWeekView = state.calendarView === "week";
-  document.getElementById("btn-view-month").classList.toggle("active", !isWeekView);
-  document.getElementById("btn-view-week").classList.toggle("active", isWeekView);
+  const monthBtn = document.getElementById("btn-view-month");
+  const weekBtn = document.getElementById("btn-view-week");
+  monthBtn.classList.toggle("active", !isWeekView);
+  monthBtn.setAttribute("aria-pressed", String(!isWeekView));
+  weekBtn.classList.toggle("active", isWeekView);
+  weekBtn.setAttribute("aria-pressed", String(isWeekView));
 
   const weekdaysHeaderEl = document.querySelector(".calendar-weekdays");
   if (weekdaysHeaderEl) {
@@ -3788,6 +3880,8 @@ function renderCalendar() {
   let periodGoldStars = 0;
   const {
     frozenDates,
+    travelDates,
+    travelBridgeDates,
     qualifyingSet,
     streakChainSet,
     streakDayNumByDate
@@ -3818,6 +3912,7 @@ function renderCalendar() {
       else if (hasSilverStar) periodSilverStars++;
       else if (hasBronzeStar) periodBronzeStars++;
       const isFrozen = frozenDates.has(dateStr);
+      const isTravelDay = travelDates.has(dateStr);
       const isStreakDay = qualifyingSet.has(dateStr);
       const isChainNode = streakChainSet.has(dateStr);
       const chainPrev = isChainNode && i > 0 && streakChainSet.has(getAdjacentDateStr(dateStr, -1));
@@ -3836,6 +3931,7 @@ function renderCalendar() {
         dayLogs.length > 0 ? "has-logs" : "",
         isStreakDay ? "is-streak-day" : "",
         isFrozen ? "is-frozen" : "",
+        isTravelDay ? "is-travel" : "",
         chainPrev ? "chain-prev" : "",
         chainNext ? "chain-next" : "",
         isToday ? "is-today" : "",
@@ -3849,7 +3945,8 @@ function renderCalendar() {
       const badgesHtml = [
         isStreakDay && streakDayNum > 0 ? `<span class="cal-done-tag" title="Qualifying Streak Day #${streakDayNum}">🔥 Day ${streakDayNum}</span>` : "",
         isFrozen ? `<span class="cal-freeze-tag" title="Streak Freeze automatically used on ${dateStr}">❄️ Freeze</span>` : "",
-        hasGoldStar ? `<span class="cal-star-tag" title="Gold Star: All Daily Tasks + Scheduled Tasks + Activity completed on ${dateStr}">★</span>` : "",
+        isTravelDay ? `<span class="cal-travel-tag" title="Travel Mode active on ${dateStr} — streak paused &amp; protected">✈️ Travel</span>` : "",
+        hasGoldStar ? `<span class="cal-star-tag" title="Gold Star: All Daily Tasks + Scheduled Tasks + Activity completed on ${dateStr}${isTravelDay ? " (Travel Mode — not added to streak)" : ""}">★</span>` : "",
         hasSilverStar ? `<span class="cal-star-tag is-silver" title="Silver Star: All Daily & Scheduled Tasks completed on ${dateStr} (no activities logged)">★</span>` : "",
         hasBronzeStar ? `<span class="cal-star-tag is-bronze" title="Bronze Star: Daily Tasks completed on ${dateStr} (scheduled tasks incomplete)">★</span>` : "",
         dayRerolls > 0 ? `<span class="cal-reroll-tag" title="${dayRerolls} re-roll${dayRerolls === 1 ? "" : "s"}">🎲 ${dayRerolls}</span>` : ""
@@ -3886,7 +3983,9 @@ function renderCalendar() {
                     .join("")
                 : isFrozen
                   ? `<span class="week-empty-label">❄️ Streak protected by Streak Freeze</span>`
-                  : `<span class="week-empty-label">No scheduled tasks</span>`
+                  : isTravelDay
+                    ? `<span class="week-empty-label">✈️ Travel Mode — streak paused &amp; protected</span>`
+                    : `<span class="week-empty-label">No scheduled tasks</span>`
             }
             ${dayNote ? `<div class="week-day-note"><span aria-hidden="true">📝</span> <span>${escapeHtml(dayNote)}</span></div>` : ""}
           </div>
@@ -3968,6 +4067,7 @@ function renderCalendar() {
         else if (hasBronzeStar) monthBronzeStars++;
       }
       const isFrozen = frozenDates.has(dateStr);
+      const isTravelDay = travelDates.has(dateStr);
       const isStreakDay = qualifyingSet.has(dateStr);
       const isChainNode = streakChainSet.has(dateStr);
       const colIndex = i % 7;
@@ -3977,6 +4077,10 @@ function renderCalendar() {
       const chainRight = isChainNode && colIndex < 6 && streakChainSet.has(nextDateStr);
       const chainLeftIsFrozen = chainLeft && (isFrozen || frozenDates.has(prevDateStr));
       const chainRightIsFrozen = chainRight && (isFrozen || frozenDates.has(nextDateStr));
+      const chainLeftIsTravel =
+        chainLeft && !chainLeftIsFrozen && (travelBridgeDates.has(dateStr) || travelBridgeDates.has(prevDateStr));
+      const chainRightIsTravel =
+        chainRight && !chainRightIsFrozen && (travelBridgeDates.has(dateStr) || travelBridgeDates.has(nextDateStr));
       const dayNote = (state.dailyNotesByDate && state.dailyNotesByDate[dateStr]) || "";
       const streakDayNum = streakDayNumByDate.get(dateStr) || 0;
 
@@ -3991,11 +4095,14 @@ function renderCalendar() {
         hasSilverStar,
         hasBronzeStar,
         isFrozen,
+        isTravelDay,
         isStreakDay,
         chainLeft,
         chainRight,
         chainLeftIsFrozen,
         chainRightIsFrozen,
+        chainLeftIsTravel,
+        chainRightIsTravel,
         dayNote,
         streakDayNum,
         isOtherMonth,
@@ -4046,11 +4153,14 @@ function createMonthlyDayCell({
   hasSilverStar,
   hasBronzeStar,
   isFrozen,
+  isTravelDay = false,
   isStreakDay,
   chainLeft,
   chainRight,
   chainLeftIsFrozen,
   chainRightIsFrozen,
+  chainLeftIsTravel = false,
+  chainRightIsTravel = false,
   dayNote,
   streakDayNum,
   isOtherMonth,
@@ -4067,10 +4177,13 @@ function createMonthlyDayCell({
     dayLogs.length > 0 ? "has-logs" : "",
     isStreakDay ? "is-streak-day" : "",
     isFrozen ? "is-frozen" : "",
+    isTravelDay ? "is-travel" : "",
     chainLeft ? "chain-left" : "",
     chainRight ? "chain-right" : "",
     chainLeftIsFrozen ? "chain-left-frozen" : "",
     chainRightIsFrozen ? "chain-right-frozen" : "",
+    chainLeftIsTravel ? "chain-left-travel" : "",
+    chainRightIsTravel ? "chain-right-travel" : "",
     isOtherMonth ? "other-month" : "",
     isToday ? "is-today" : "",
     isSelected ? "is-selected" : ""
@@ -4088,6 +4201,7 @@ function createMonthlyDayCell({
       <span class="cal-day-badges">
         ${dayNote ? `<span class="cal-note-inline" aria-label="Daily note"><svg class="ui-icon" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg></span>` : ""}
         ${isFrozen ? `<span class="cal-freeze-inline" aria-label="Streak Freeze used">❄️</span>` : ""}
+        ${isTravelDay ? `<span class="cal-travel-inline" aria-label="Travel Mode day">✈️</span>` : ""}
         ${hasGoldStar ? `<span class="cal-star-inline" aria-label="Gold Star: Daily Tasks, Scheduled Tasks and activity completed">★</span>` : ""}
         ${hasSilverStar ? `<span class="cal-star-inline is-silver" aria-label="Silver Star: Daily and Scheduled Tasks completed">★</span>` : ""}
         ${hasBronzeStar ? `<span class="cal-star-inline is-bronze" aria-label="Bronze Star: Daily Tasks completed (scheduled tasks incomplete)">★</span>` : ""}
@@ -4097,52 +4211,55 @@ function createMonthlyDayCell({
     <div class="cal-pills"></div>
   `;
 
-  // Hover tooltip for the Daily Note indicator
+  // Hover tooltip for the Daily Note indicator (delegated on #calendar-grid)
   const noteEl = cell.querySelector(".cal-note-inline");
   if (noteEl && dayNote) {
-    const noteTooltipHtml = `
+    noteEl.dataset.hasTooltip = "1";
+    noteEl._tooltipHtml = `
       <div class="tooltip-header">Daily Note (${escapeHtml(dateStr)})</div>
       <div class="tooltip-item"><span>📝</span><span>${escapeHtml(dayNote)}</span></div>
     `;
-    noteEl.addEventListener("mouseenter", (e) => showCalendarTooltip(noteTooltipHtml, e));
-    noteEl.addEventListener("mousemove", (e) => positionCalendarTooltip(e));
-    noteEl.addEventListener("mouseleave", hideCalendarTooltip);
   }
 
   // Hover tooltip for the Streak Freeze indicator
   const freezeEl = cell.querySelector(".cal-freeze-inline");
   if (freezeEl) {
-    const freezeTooltipHtml = `<div class="tooltip-item"><span>❄️</span><span>Streak Freeze used — streak protected on ${escapeHtml(dateStr)}!</span></div>`;
-    freezeEl.addEventListener("mouseenter", (e) => showCalendarTooltip(freezeTooltipHtml, e));
-    freezeEl.addEventListener("mousemove", (e) => positionCalendarTooltip(e));
-    freezeEl.addEventListener("mouseleave", hideCalendarTooltip);
+    freezeEl.dataset.hasTooltip = "1";
+    freezeEl._tooltipHtml = `<div class="tooltip-item"><span>❄️</span><span>Streak Freeze used — streak protected on ${escapeHtml(dateStr)}!</span></div>`;
   }
 
-  // Hover tooltip for the Star indicator (Gold vs Silver)
+  // Hover tooltip for the Travel Mode indicator
+  const travelEl = cell.querySelector(".cal-travel-inline");
+  if (travelEl) {
+    travelEl.dataset.hasTooltip = "1";
+    travelEl._tooltipHtml = `<div class="tooltip-item"><span>✈️</span><span>Travel Mode — streak paused &amp; protected on ${escapeHtml(dateStr)}</span></div>`;
+  }
+
+  // Hover tooltip for the Star indicator (Gold vs Silver vs Bronze)
   const starEl = cell.querySelector(".cal-star-inline");
   if (starEl) {
     let starTooltipHtml = "";
     if (hasGoldStar) {
-      const streakSuffix =
-        isStreakDay && streakDayNum > 0 ? ` (🔥 Streak Day ${streakDayNum})` : "";
+      const streakSuffix = isTravelDay
+        ? " (Travel Mode — not added to streak)"
+        : isStreakDay && streakDayNum > 0
+          ? ` (🔥 Streak Day ${streakDayNum})`
+          : "";
       starTooltipHtml = `<div class="tooltip-item"><span style="color: var(--star-gold)">★</span><span>Gold Star: All Daily Tasks + Scheduled Tasks + Activity completed on ${escapeHtml(dateStr)}${escapeHtml(streakSuffix)}!</span></div>`;
     } else if (hasSilverStar) {
       starTooltipHtml = `<div class="tooltip-item"><span style="color: var(--star-silver)">★</span><span>Silver Star: All Daily &amp; Scheduled Tasks completed on ${escapeHtml(dateStr)} (no activity logged)</span></div>`;
     } else {
       starTooltipHtml = `<div class="tooltip-item"><span style="color: var(--star-bronze)">★</span><span>Bronze Star: Daily Tasks completed on ${escapeHtml(dateStr)} (scheduled tasks incomplete)</span></div>`;
     }
-    starEl.addEventListener("mouseenter", (e) => showCalendarTooltip(starTooltipHtml, e));
-    starEl.addEventListener("mousemove", (e) => positionCalendarTooltip(e));
-    starEl.addEventListener("mouseleave", hideCalendarTooltip);
+    starEl.dataset.hasTooltip = "1";
+    starEl._tooltipHtml = starTooltipHtml;
   }
 
   // Hover tooltip for the Re-roll indicator
   const rerollEl = cell.querySelector(".cal-reroll-inline");
   if (rerollEl) {
-    const rerollTooltipHtml = `<div class="tooltip-item"><span>🎲</span><span>${dayRerolls} re-roll${dayRerolls === 1 ? "" : "s"} on ${escapeHtml(dateStr)}</span></div>`;
-    rerollEl.addEventListener("mouseenter", (e) => showCalendarTooltip(rerollTooltipHtml, e));
-    rerollEl.addEventListener("mousemove", (e) => positionCalendarTooltip(e));
-    rerollEl.addEventListener("mouseleave", hideCalendarTooltip);
+    rerollEl.dataset.hasTooltip = "1";
+    rerollEl._tooltipHtml = `<div class="tooltip-item"><span>🎲</span><span>${dayRerolls} re-roll${dayRerolls === 1 ? "" : "s"} on ${escapeHtml(dateStr)}</span></div>`;
   }
 
   const pillsContainer = cell.querySelector(".cal-pills");
@@ -4167,15 +4284,15 @@ function createMonthlyDayCell({
     return { isDone, isOverdue, pillColor, statusLabel };
   };
 
-  // Render visible scheduled task pills with instant full-text hover tooltip
+  // Render visible scheduled task pills with delegated full-text hover tooltip
   visiblePills.forEach((task) => {
     const { isDone, isOverdue, pillColor, statusLabel } = getScheduledPillMeta(task);
     const pill = document.createElement("div");
     pill.className = `cal-pill ${isDone ? "is-done" : ""} ${isOverdue ? "is-overdue" : ""}`.trim();
     pill.style.borderLeftColor = pillColor;
     pill.textContent = isDone ? `✓ ${task.title}` : task.title;
-
-    const tooltipHtml = `
+    pill.dataset.hasTooltip = "1";
+    pill._tooltipHtml = `
       <div class="tooltip-item">
         <span class="color-dot" style="background-color: ${pillColor}"></span>
         <div>
@@ -4184,21 +4301,16 @@ function createMonthlyDayCell({
         </div>
       </div>
     `;
-
-    pill.addEventListener("mouseenter", (e) => showCalendarTooltip(tooltipHtml, e));
-    pill.addEventListener("mousemove", (e) => positionCalendarTooltip(e));
-    pill.addEventListener("mouseleave", hideCalendarTooltip);
-
     pillsContainer.appendChild(pill);
   });
 
-  // Render "+N more" with instant hover tooltip showing the hidden scheduled tasks
+  // Render "+N more" with delegated hover tooltip showing the hidden scheduled tasks
   if (extraCount > 0) {
     const moreEl = document.createElement("div");
     moreEl.className = "cal-more";
     moreEl.textContent = `+${extraCount} more`;
-
-    const moreTooltipHtml = `
+    moreEl.dataset.hasTooltip = "1";
+    moreEl._tooltipHtml = `
       <div class="tooltip-header">${extraCount} more on ${escapeHtml(dateStr)}</div>
       <ul class="tooltip-list">
         ${hiddenPills
@@ -4217,11 +4329,6 @@ function createMonthlyDayCell({
           .join("")}
       </ul>
     `;
-
-    moreEl.addEventListener("mouseenter", (e) => showCalendarTooltip(moreTooltipHtml, e));
-    moreEl.addEventListener("mousemove", (e) => positionCalendarTooltip(e));
-    moreEl.addEventListener("mouseleave", hideCalendarTooltip);
-
     pillsContainer.appendChild(moreEl);
   }
 
@@ -4290,10 +4397,13 @@ function renderDayInspector() {
     totalCompletedCount > 0 ? `✓ ${totalCompletedCount} completed` : "0 completed";
   countBadgeEl.classList.toggle("badge-success", totalCompletedCount > 0);
 
-  // Re-roll badge: amber when > 0, neutral when 0
+  // Re-roll badge: shown with amber highlight when > 0, hidden when 0
   const rerollBadgeEl = document.getElementById("inspector-reroll-badge");
-  rerollBadgeEl.textContent = `🎲 ${dayRerolls}`;
-  rerollBadgeEl.classList.toggle("badge-reroll", dayRerolls > 0);
+  if (rerollBadgeEl) {
+    rerollBadgeEl.textContent = `🎲 ${dayRerolls}`;
+    rerollBadgeEl.classList.toggle("badge-reroll", dayRerolls > 0);
+    rerollBadgeEl.classList.toggle("hidden", dayRerolls === 0);
+  }
 
   // Star badge (Gold if Daily + Scheduled + Activity, Silver if Daily + Scheduled, Bronze if only Daily)
   const starBadgeEl = document.getElementById("inspector-star-badge");
@@ -4315,11 +4425,18 @@ function renderDayInspector() {
   }
 
   // Freeze badge if a Streak Freeze was automatically consumed on this date
-  const { frozenDates } = computeStreakAndFreezes();
+  const { frozenDates, travelDates } = computeStreakAndFreezes();
   const isFrozen = frozenDates.has(selectedDateStr);
   const freezeBadgeEl = document.getElementById("inspector-freeze-badge");
   if (freezeBadgeEl) {
     freezeBadgeEl.classList.toggle("hidden", !isFrozen);
+  }
+
+  // Travel Mode badge if Travel Mode was active on this date
+  const isTravelDay = travelDates.has(selectedDateStr);
+  const travelBadgeEl = document.getElementById("inspector-travel-badge");
+  if (travelBadgeEl) {
+    travelBadgeEl.classList.toggle("hidden", !isTravelDay);
   }
 
   // Daily Note / Highlight input for the selected date
@@ -4504,7 +4621,7 @@ function renderDayInspector() {
 
   let chipCount = 0;
   targetLists.forEach((list) => {
-    const listColor = list.color || PALETTE[0];
+    const listColor = sanitizeHexColor(list.color, PALETTE[0]);
     list.items.forEach((item) => {
       chipCount++;
       const chip = document.createElement("button");
@@ -4548,6 +4665,41 @@ function renderStatsAndInsights() {
 
   document.getElementById("stat-current-streak").textContent = `${currentStreak}d`;
   document.getElementById("stat-best-streak").textContent = `(Best: ${bestStreak}d)`;
+
+  const travelActiveToday = isTravelActiveToday();
+  const streakPillEl = document.getElementById("stat-pill-streak");
+  const streakTravelBadgeEl = document.getElementById("stat-streak-travel-badge");
+  if (streakPillEl) {
+    streakPillEl.classList.toggle("is-travel-active", travelActiveToday);
+    streakPillEl.setAttribute(
+      "title",
+      travelActiveToday
+        ? state.travelMode
+          ? "Travel Mode active — streak paused & protected (click to end)"
+          : "Travel Mode active until tomorrow — streak paused & protected (click to manage)"
+        : "Consecutive days with at least one completed activity AND all Daily Tasks completed (protected by Streak Freezes)"
+    );
+  }
+  if (streakTravelBadgeEl) {
+    streakTravelBadgeEl.classList.toggle("hidden", !travelActiveToday);
+  }
+
+  const travelMenuBtn = document.getElementById("btn-travel-mode");
+  const travelMenuStatus = document.getElementById("travel-mode-menu-status");
+  if (travelMenuBtn) {
+    travelMenuBtn.setAttribute("aria-checked", String(travelActiveToday));
+    travelMenuBtn.classList.toggle("is-travel-on", travelActiveToday);
+  }
+  if (travelMenuStatus) {
+    if (state.travelMode) {
+      travelMenuStatus.textContent = "On";
+    } else if (isTravelDate(todayStr)) {
+      travelMenuStatus.textContent = "Until tomorrow";
+    } else {
+      travelMenuStatus.textContent = "Off";
+    }
+    travelMenuStatus.classList.toggle("is-active", travelActiveToday);
+  }
 
   const freezeCountEl = document.getElementById("stat-freeze-count");
   const freezeSubEl = document.getElementById("stat-freeze-sub");
@@ -4603,12 +4755,23 @@ function renderStatsAndInsights() {
 
   document.getElementById("total-alltime-count").textContent = `${state.logs.length} total`;
 
+  const currentTitleByItemId = new Map();
+  state.lists.forEach((list) => {
+    (list.items || []).forEach((item) => {
+      if (item.id && item.title) {
+        currentTitleByItemId.set(item.id, item.title);
+      }
+    });
+  });
+
   const countsMap = new Map();
   state.logs.forEach((l) => {
-    const key = l.itemTitle;
+    const key = l.itemId || l.itemTitle;
+    const resolvedTitle = (l.itemId && currentTitleByItemId.get(l.itemId)) || l.itemTitle;
     const resolvedColor = getListColor(l.listId, l.color || PALETTE[0]);
-    const existing = countsMap.get(key) || { title: l.itemTitle, count: 0, color: resolvedColor };
+    const existing = countsMap.get(key) || { title: resolvedTitle, count: 0, color: resolvedColor };
     existing.count++;
+    existing.title = resolvedTitle;
     existing.color = resolvedColor;
     countsMap.set(key, existing);
   });
@@ -4636,7 +4799,7 @@ function renderStatsAndInsights() {
         <span class="text-muted">${entry.count}×</span>
       </div>
       <div class="top-bar-track">
-        <div class="top-bar-fill" style="width: ${pct}%; background-color: ${entry.color}"></div>
+        <div class="top-bar-fill" style="width: ${pct}%; background-color: ${sanitizeHexColor(entry.color)}"></div>
       </div>
     `;
     topContainer.appendChild(row);
@@ -4648,7 +4811,8 @@ function escapeHtml(str) {
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 function renderCollapsibleCards() {
@@ -4740,6 +4904,176 @@ function renderAll() {
 }
 
 function bindDelegatedListContainers() {
+  // 0a. Delegated Activity List Tabs (select, rename, delete)
+  const listTabsEl = document.getElementById("list-tabs");
+  if (listTabsEl) {
+    listTabsEl.addEventListener("click", (e) => {
+      const tab = e.target.closest(".list-tab");
+      if (!tab) return;
+      const listId = tab.dataset.listId;
+      const list = state.lists.find((l) => l.id === listId);
+      if (!list) return;
+
+      if (e.target.closest(".edit-list-btn")) {
+        e.stopPropagation();
+        openInputModal({
+          title: "Rename List",
+          label: "List Name",
+          initialValue: list.name,
+          placeholder: "Enter list name...",
+          showColorPicker: true,
+          initialColor: sanitizeHexColor(list.color, PALETTE[0]),
+          onSave: (name, color) => {
+            list.name = name;
+            list.color = sanitizeHexColor(color, PALETTE[0]);
+            if (state.activeDecision && state.activeDecision.listId === list.id) {
+              state.activeDecision.listName = name;
+            }
+            syncListColorReferences(list);
+            saveState();
+            renderAll();
+            showToast(`Updated list "${name}"`);
+          }
+        });
+        return;
+      }
+
+      if (e.target.closest(".delete-list-btn")) {
+        e.stopPropagation();
+        if (state.lists.length <= 1) return;
+        openConfirmModal(
+          "Delete List",
+          `Are you sure you want to delete list "${list.name}" and its items? (Past calendar logs will be kept)`,
+          () => {
+            const linkedDailyIds = (list.items || [])
+              .map((item) => findDailyTaskForActivity(item))
+              .filter(Boolean)
+              .map((t) => t.id);
+            if (linkedDailyIds.length > 0) {
+              const linkedSet = new Set(linkedDailyIds);
+              state.dailyTasks = state.dailyTasks.filter((t) => !linkedSet.has(t.id));
+            }
+            recordDeletedIds(
+              list.id,
+              ...(list.items || []).map((i) => i.id),
+              ...linkedDailyIds
+            );
+            state.lists = state.lists.filter((l) => l.id !== list.id);
+            if (Array.isArray(state.heroListIds)) {
+              state.heroListIds = state.heroListIds.filter((id) => id !== list.id);
+            }
+            if (state.activeListId === list.id) {
+              state.activeListId = state.lists[0].id;
+            }
+            if (state.activeDecision && state.activeDecision.listId === list.id) {
+              state.activeDecision = null;
+            }
+            evaluateTodayDailyStar(false);
+            saveState();
+            renderAll();
+            showToast(`Deleted list "${list.name}"`);
+          }
+        );
+        return;
+      }
+
+      if (e.target.closest(".list-tab-actions")) return;
+      if (isRolling) return;
+      if (state.activeListId !== list.id) {
+        state.activeListId = list.id;
+        saveState(true, { uiOnly: true });
+        renderListTabs();
+        renderActivityPool();
+        renderDecisionCard();
+      }
+    });
+
+    listTabsEl.addEventListener("keydown", (e) => {
+      const tab = e.target.closest(".list-tab");
+      if (!tab || e.target !== tab) return;
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        if (isRolling) return;
+        const listId = tab.dataset.listId;
+        if (listId && state.activeListId !== listId) {
+          state.activeListId = listId;
+          saveState(true, { uiOnly: true });
+          renderListTabs();
+          renderActivityPool();
+          renderDecisionCard();
+        }
+      }
+    });
+  }
+
+  // 0b. Delegated Hero List Switcher (idle & active re-roll)
+  const handleHeroSwitcherClick = (e) => {
+    const btn = e.target.closest(".hero-list-btn[data-hero-list-id]");
+    if (!btn || isRolling) return;
+    const listId = btn.dataset.heroListId;
+    if (listId === PROCRASTINATION_LIST_ID) {
+      state.heroListIds = [PROCRASTINATION_LIST_ID];
+      saveState();
+      renderDecisionCard();
+      return;
+    }
+    const list = state.lists.find((l) => l.id === listId);
+    if (!list) return;
+    const current = getHeroSelectedIds();
+    if (current.includes(PROCRASTINATION_LIST_ID)) {
+      state.heroListIds = [list.id];
+      state.activeListId = list.id;
+    } else if (current.includes(list.id)) {
+      if (current.length > 1) {
+        const nextIds = current.filter((id) => id !== list.id);
+        state.heroListIds = nextIds;
+        if (!nextIds.includes(state.activeListId)) {
+          state.activeListId = nextIds[nextIds.length - 1];
+        }
+      } else {
+        state.activeListId = list.id;
+      }
+    } else {
+      state.heroListIds = [...current, list.id];
+      state.activeListId = list.id;
+    }
+    saveState();
+    renderListTabs();
+    renderActivityPool();
+    renderDecisionCard();
+  };
+  document.getElementById("hero-list-switcher")?.addEventListener("click", handleHeroSwitcherClick);
+  document.getElementById("active-reroll-list-switcher")?.addEventListener("click", handleHeroSwitcherClick);
+
+  // 0c. Delegated Calendar Hover Tooltips
+  const calGridEl = document.getElementById("calendar-grid");
+  if (calGridEl) {
+    let activeTooltipEl = null;
+    calGridEl.addEventListener("mouseover", (e) => {
+      const target = e.target.closest("[data-has-tooltip]");
+      if (target === activeTooltipEl) return;
+      activeTooltipEl = target;
+      if (target && target._tooltipHtml) {
+        showCalendarTooltip(target._tooltipHtml, e);
+      } else {
+        hideCalendarTooltip();
+      }
+    });
+    calGridEl.addEventListener("mousemove", (e) => {
+      if (activeTooltipEl) {
+        positionCalendarTooltip(e);
+      }
+    });
+    calGridEl.addEventListener("mouseout", (e) => {
+      if (!activeTooltipEl) return;
+      const related = e.relatedTarget;
+      if (!related || !activeTooltipEl.contains(related)) {
+        activeTooltipEl = null;
+        hideCalendarTooltip();
+      }
+    });
+  }
+
   // 1. Activity Pool List
   const activityListEl = document.getElementById("activity-list");
   if (activityListEl) {
@@ -4780,7 +5114,7 @@ function bindDelegatedListContainers() {
         const todayStr = getLogicalTodayStr();
         const todayLogs = state.logs.filter((l) => l.date === todayStr && l.itemId === item.id);
         if (todayLogs.length > 0) {
-          recordDeletedIds(todayLogs.map((l) => l.id));
+          recordDeletedIds(...todayLogs.map((l) => l.id));
           state.logs = state.logs.filter((l) => !(l.date === todayStr && l.itemId === item.id));
           state.lists.forEach((l) => {
             l.items.forEach((it) => {
@@ -4886,7 +5220,7 @@ function bindDelegatedListContainers() {
               (l) => l.date === todayStr && l.itemId === linkedActivity.id
             );
             if (todayLogs.length > 0) {
-              recordDeletedIds(todayLogs.map((l) => l.id));
+              recordDeletedIds(...todayLogs.map((l) => l.id));
               state.logs = state.logs.filter(
                 (l) => !(l.date === todayStr && l.itemId === linkedActivity.id)
               );
@@ -5339,9 +5673,11 @@ function initEvents() {
             tarotHeroPromptIndex = Math.floor(Math.random() * TAROT_HERO_PROMPTS.length);
           } else if (state.theme === "win95") {
             win95HeroPromptIndex = Math.floor(Math.random() * WIN95_HERO_PROMPTS.length);
+          } else if (state.theme === "satc") {
+            satcHeroPromptIndex = Math.floor(Math.random() * SATC_HERO_PROMPTS.length);
           }
           saveState();
-          applyTheme();
+          applyTheme(true);
           renderDecisionCard();
         }
         closeThemeDropdowns();
@@ -5350,7 +5686,6 @@ function initEvents() {
   };
 
   bindThemePicker("theme-picker-header", "btn-theme-toggle", "theme-dropdown-header");
-  bindThemePicker("theme-picker-footer", "btn-theme-toggle-footer", "theme-dropdown-footer");
 
   const bindSettingsMenu = (btnId, dropdownId) => {
     const toggleBtn = document.getElementById(btnId);
@@ -5373,7 +5708,35 @@ function initEvents() {
   };
 
   bindSettingsMenu("btn-settings-toggle", "settings-dropdown");
-  bindSettingsMenu("btn-settings-toggle-footer", "settings-dropdown-footer");
+
+  // Relocate single Theme & Data menus between header (desktop) and footer (mobile <= 640px)
+  const mobileMenuQuery = window.matchMedia("(max-width: 640px)");
+  const syncUtilityMenuPlacement = () => {
+    const headerActions = document.querySelector(".header-actions");
+    const footerWrap = document.getElementById("footer-data-wrap");
+    const themePicker = document.getElementById("theme-picker-header");
+    const settingsWrap = document.getElementById("settings-menu-wrap");
+    if (!headerActions || !footerWrap || !themePicker || !settingsWrap) return;
+
+    const isMobile = mobileMenuQuery.matches;
+    const targetParent = isMobile ? footerWrap : headerActions;
+    if (themePicker.parentElement !== targetParent) {
+      targetParent.appendChild(themePicker);
+    }
+    if (settingsWrap.parentElement !== targetParent) {
+      targetParent.appendChild(settingsWrap);
+    }
+    themePicker.classList.toggle("theme-picker-up", isMobile);
+    settingsWrap.classList.toggle("settings-menu-up", isMobile);
+    closeThemeDropdowns();
+    closeSettingsDropdown();
+  };
+  syncUtilityMenuPlacement();
+  if (typeof mobileMenuQuery.addEventListener === "function") {
+    mobileMenuQuery.addEventListener("change", syncUtilityMenuPlacement);
+  } else if (typeof mobileMenuQuery.addListener === "function") {
+    mobileMenuQuery.addListener(syncUtilityMenuPlacement);
+  }
 
   const accountToggleBtn = document.getElementById("btn-account-toggle");
   const accountDropdown = document.getElementById("account-dropdown");
@@ -5554,6 +5917,7 @@ function initEvents() {
               state.dailyNotesByDate = {};
             }
             state.dailyNotesByDate[dateStr] = newNote;
+            clearDeletedIds(`note_${dateStr}`);
             saveState();
             renderCalendar();
             renderDayInspector();
@@ -5573,6 +5937,7 @@ function initEvents() {
           () => {
             if (state.dailyNotesByDate && state.dailyNotesByDate[dateStr]) {
               delete state.dailyNotesByDate[dateStr];
+              recordDeletedIds(`note_${dateStr}`);
               saveState();
               renderCalendar();
               renderDayInspector();
@@ -5746,6 +6111,10 @@ function initEvents() {
   // Mobile Stat Pill Tap Explanations (desktop uses native hover title tooltips)
   document.querySelectorAll(".stats-bar .stat-pill").forEach((pill) => {
     pill.addEventListener("click", () => {
+      if (pill.id === "stat-pill-streak" && isTravelActiveToday()) {
+        openTravelEndModal();
+        return;
+      }
       if (
         !window.matchMedia("(max-width: 640px)").matches &&
         !window.matchMedia("(hover: none)").matches
@@ -5818,17 +6187,13 @@ function initEvents() {
 
   // About Modal Actions
   const aboutBtn = document.getElementById("btn-about");
-  const aboutFooterBtn = document.getElementById("btn-about-footer");
   const aboutCloseBtn = document.getElementById("btn-about-close");
   const aboutModalEl = document.getElementById("modal-about");
   if (aboutBtn) aboutBtn.addEventListener("click", openAboutModal);
-  if (aboutFooterBtn) aboutFooterBtn.addEventListener("click", openAboutModal);
   if (aboutCloseBtn) aboutCloseBtn.addEventListener("click", closeAboutModal);
 
   const checkUpdatesBtn = document.getElementById("btn-check-updates");
-  const checkUpdatesFooterBtn = document.getElementById("btn-check-updates-footer");
   if (checkUpdatesBtn) checkUpdatesBtn.addEventListener("click", checkForAppUpdates);
-  if (checkUpdatesFooterBtn) checkUpdatesFooterBtn.addEventListener("click", checkForAppUpdates);
   if (aboutModalEl) {
     aboutModalEl.addEventListener("click", (e) => {
       if (e.target === aboutModalEl) closeAboutModal();
@@ -5883,7 +6248,7 @@ function initEvents() {
     headerEl.addEventListener("click", (e) => {
       if (e.target.closest("button:not(.btn-collapse-toggle), a, input")) return;
       state.collapsedCards[stateKey] = !state.collapsedCards[stateKey];
-      saveState();
+      saveState(true, { uiOnly: true });
       renderCollapsibleCards();
     });
   };
@@ -6168,6 +6533,7 @@ function initEvents() {
     const prev = state.dailyNotesByDate[selectedDateStr] || "";
     if (trimmed) {
       state.dailyNotesByDate[selectedDateStr] = trimmed;
+      clearDeletedIds(`note_${selectedDateStr}`);
       saveState();
       renderCalendar();
       renderDayInspector();
@@ -6176,8 +6542,10 @@ function initEvents() {
       }
     } else if (prev) {
       delete state.dailyNotesByDate[selectedDateStr];
+      recordDeletedIds(`note_${selectedDateStr}`);
       saveState();
-      renderAll();
+      renderCalendar();
+      renderDayInspector();
       if (showNotification) {
         showToast(`Removed note for ${selectedDateStr}`);
       }
@@ -6199,6 +6567,7 @@ function initEvents() {
         const noteDate = selectedDateStr;
         const prevNote = state.dailyNotesByDate[noteDate];
         delete state.dailyNotesByDate[noteDate];
+        recordDeletedIds(`note_${noteDate}`);
         saveState();
         renderCalendar();
         renderDayInspector();
@@ -6209,6 +6578,7 @@ function initEvents() {
               state.dailyNotesByDate = {};
             }
             state.dailyNotesByDate[noteDate] = prevNote;
+            clearDeletedIds(`note_${noteDate}`);
             saveState();
             renderCalendar();
             renderDayInspector();
@@ -6243,6 +6613,183 @@ function initEvents() {
   });
 
   document.getElementById("btn-modal-cancel").addEventListener("click", closeInputModal);
+
+  const listModalEl = document.getElementById("modal-list");
+  if (listModalEl) {
+    listModalEl.addEventListener("click", (e) => {
+      if (e.target === listModalEl) closeInputModal();
+    });
+  }
+
+  const confirmModalEl = document.getElementById("modal-confirm");
+  if (confirmModalEl) {
+    confirmModalEl.addEventListener("click", (e) => {
+      if (e.target === confirmModalEl) closeConfirmModal();
+    });
+  }
+
+  // Travel Mode Toggle & End Travel Mode Modal
+  const travelEndModalEl = document.getElementById("modal-travel-end");
+  const travelEndMsgEl = document.getElementById("modal-travel-end-message");
+  const travelEndCancelBtn = document.getElementById("btn-travel-end-cancel");
+  const travelEndTodayBtn = document.getElementById("btn-travel-end-today");
+  const travelEndTomorrowBtn = document.getElementById("btn-travel-end-tomorrow");
+  let travelEndPreviousFocus = null;
+
+  function openTravelEndModal() {
+    if (!travelEndModalEl) return;
+    travelEndPreviousFocus = document.activeElement;
+    const isEndingTomorrowOnly = !state.travelMode && isTravelDate(getLogicalTodayStr());
+    if (travelEndMsgEl) {
+      travelEndMsgEl.textContent = isEndingTomorrowOnly
+        ? "Travel Mode is already scheduled to end tomorrow (today stays protected). Would you like to end it today instead, or keep Travel Mode on?"
+        : "Do you want to end Travel Mode today (so today's Gold Star counts toward your streak) or keep today protected and resume normal tracking tomorrow?";
+    }
+    if (travelEndTomorrowBtn) {
+      travelEndTomorrowBtn.textContent = isEndingTomorrowOnly ? "Keep On" : "End Tomorrow";
+    }
+    travelEndModalEl.classList.remove("hidden");
+    travelEndTodayBtn?.focus();
+  }
+
+  function closeTravelEndModal() {
+    if (!travelEndModalEl) return;
+    travelEndModalEl.classList.add("hidden");
+    if (travelEndPreviousFocus && typeof travelEndPreviousFocus.focus === "function") {
+      travelEndPreviousFocus.focus();
+    }
+    travelEndPreviousFocus = null;
+  }
+
+  function enableTravelModeToday() {
+    const todayStr = getLogicalTodayStr();
+    if (!state.travelDatesByDate || typeof state.travelDatesByDate !== "object") {
+      state.travelDatesByDate = {};
+    }
+    state.travelMode = true;
+    state.travelDatesByDate[todayStr] = true;
+    clearDeletedIds(`travel_${todayStr}`);
+    saveState();
+    renderAll();
+    showToast("✈️ Travel Mode enabled — your streak is paused and protected.");
+  }
+
+  const travelModeBtn = document.getElementById("btn-travel-mode");
+  if (travelModeBtn) {
+    travelModeBtn.addEventListener("click", () => {
+      closeSettingsDropdown();
+      if (isTravelActiveToday()) {
+        openTravelEndModal();
+      } else {
+        enableTravelModeToday();
+      }
+    });
+  }
+
+  if (travelEndCancelBtn) {
+    travelEndCancelBtn.addEventListener("click", closeTravelEndModal);
+  }
+  if (travelEndTodayBtn) {
+    travelEndTodayBtn.addEventListener("click", () => {
+      const todayStr = getLogicalTodayStr();
+      state.travelMode = false;
+      if (state.travelDatesByDate && state.travelDatesByDate[todayStr]) {
+        delete state.travelDatesByDate[todayStr];
+        recordDeletedIds(`travel_${todayStr}`);
+      }
+      closeTravelEndModal();
+      saveState();
+      renderAll();
+      showToast("✈️ Travel Mode ended — today counts toward your streak!");
+    });
+  }
+  if (travelEndTomorrowBtn) {
+    travelEndTomorrowBtn.addEventListener("click", () => {
+      const todayStr = getLogicalTodayStr();
+      const wasEndingTomorrowOnly = !state.travelMode && isTravelDate(todayStr);
+      if (!state.travelDatesByDate || typeof state.travelDatesByDate !== "object") {
+        state.travelDatesByDate = {};
+      }
+      state.travelDatesByDate[todayStr] = true;
+      clearDeletedIds(`travel_${todayStr}`);
+      if (wasEndingTomorrowOnly) {
+        state.travelMode = true;
+        closeTravelEndModal();
+        saveState();
+        renderAll();
+        showToast("✈️ Travel Mode kept on — your streak stays paused and protected.");
+      } else {
+        state.travelMode = false;
+        closeTravelEndModal();
+        saveState();
+        renderAll();
+        showToast("✈️ Travel Mode will end tomorrow — today stays protected.");
+      }
+    });
+  }
+  if (travelEndModalEl) {
+    travelEndModalEl.addEventListener("click", (e) => {
+      if (e.target === travelEndModalEl) closeTravelEndModal();
+    });
+  }
+
+  // Global Escape key dismissal for open modals, popovers, dropdowns, and quick-log drawer
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+
+    const modalOrder = [
+      { id: "modal-cheer", close: () => document.getElementById("btn-cheer-dismiss")?.click() },
+      { id: "modal-confirm", close: closeConfirmModal },
+      { id: "modal-travel-end", close: closeTravelEndModal },
+      { id: "modal-username-auth", close: () => document.getElementById("btn-username-auth-cancel")?.click() },
+      { id: "modal-list", close: closeInputModal },
+      { id: "modal-scheduled-task", close: closeScheduledTaskModal },
+      { id: "modal-friends", close: () => document.getElementById("btn-friends-close")?.click() },
+      { id: "modal-about", close: closeAboutModal },
+      { id: "modal-ios-install", close: () => document.getElementById("modal-ios-install")?.classList.add("hidden") }
+    ];
+
+    for (const entry of modalOrder) {
+      const el = document.getElementById(entry.id);
+      if (el && !el.classList.contains("hidden")) {
+        e.preventDefault();
+        entry.close();
+        return;
+      }
+    }
+
+    if (openCalendarPopoverDate) {
+      e.preventDefault();
+      closeCalendarDayPopover();
+      return;
+    }
+
+    const quickLogDrawer = document.getElementById("quick-log-drawer");
+    if (quickLogDrawer && !quickLogDrawer.classList.contains("hidden")) {
+      e.preventDefault();
+      quickLogDrawer.classList.add("hidden");
+      return;
+    }
+
+    const openDropdowns = [
+      { dd: "theme-dropdown", btn: "btn-theme-toggle" },
+      { dd: "settings-dropdown", btn: "btn-settings-toggle" },
+      { dd: "account-dropdown", btn: "btn-account-toggle" }
+    ];
+    for (const item of openDropdowns) {
+      const dd = document.getElementById(item.dd);
+      if (dd && !dd.classList.contains("hidden")) {
+        e.preventDefault();
+        dd.classList.add("hidden");
+        const btn = document.getElementById(item.btn);
+        if (btn) {
+          btn.setAttribute("aria-expanded", "false");
+          btn.focus();
+        }
+        return;
+      }
+    }
+  });
 
   const modalWeightsGroup = document.getElementById("modal-list-weights");
   if (modalWeightsGroup) {
@@ -6306,7 +6853,11 @@ function initEvents() {
   document.getElementById("form-modal-list").addEventListener("submit", (e) => {
     e.preventDefault();
     const name = listNameInput.value.trim();
-    if (!name) return;
+    if (!name) {
+      listNameInput.reportValidity();
+      listNameInput.focus();
+      return;
+    }
 
     const subtasks = collectPendingModalSubtasks();
     const dailyCheckbox = document.getElementById("input-modal-daily-task");
@@ -6323,14 +6874,14 @@ function initEvents() {
     const selObj = parseLocalDateStr(selectedDateStr);
     calYear = selObj.getFullYear();
     calMonth = selObj.getMonth();
-    saveState();
+    saveState(true, { uiOnly: true });
     renderCalendar();
     renderDayInspector();
   });
 
   document.getElementById("btn-view-week").addEventListener("click", () => {
     state.calendarView = "week";
-    saveState();
+    saveState(true, { uiOnly: true });
     renderCalendar();
     renderDayInspector();
   });
@@ -6402,10 +6953,6 @@ function initEvents() {
   };
 
   document.getElementById("btn-reset-data").addEventListener("click", handleResetData);
-  const footerResetBtn = document.getElementById("btn-reset-data-footer");
-  if (footerResetBtn) {
-    footerResetBtn.addEventListener("click", handleResetData);
-  }
 
   // Delete Logged-In Account & Cloud Data
   const handleDeleteAccount = () => {
@@ -6421,10 +6968,6 @@ function initEvents() {
   const deleteAccountBtn = document.getElementById("btn-delete-account");
   if (deleteAccountBtn) {
     deleteAccountBtn.addEventListener("click", handleDeleteAccount);
-  }
-  const footerDeleteAccountBtn = document.getElementById("btn-delete-account-footer");
-  if (footerDeleteAccountBtn) {
-    footerDeleteAccountBtn.addEventListener("click", handleDeleteAccount);
   }
 
   // Watch for 3:00 AM daily rollover while tab is open or refocused
@@ -6508,7 +7051,10 @@ async function checkForAppUpdates() {
       });
     }
 
+    let reloadScheduled = false;
     const triggerReload = () => {
+      if (reloadScheduled) return;
+      reloadScheduled = true;
       showToast("Update found! Reloading...");
       setTimeout(() => window.location.reload(), 800);
     };
@@ -6519,10 +7065,16 @@ async function checkForAppUpdates() {
     }
 
     let updateFound = false;
+    let keepCheckingFlag = false;
     const onUpdateFound = () => {
       updateFound = true;
+      keepCheckingFlag = true;
       const newWorker = registration.installing;
-      if (!newWorker) return;
+      if (!newWorker) {
+        keepCheckingFlag = false;
+        isCheckingForUpdates = false;
+        return;
+      }
 
       newWorker.addEventListener("statechange", () => {
         if (newWorker.state === "activated") {
@@ -6530,6 +7082,7 @@ async function checkForAppUpdates() {
         } else if (newWorker.state === "installed" && navigator.serviceWorker.controller) {
           triggerReload();
         } else if (newWorker.state === "redundant") {
+          isCheckingForUpdates = false;
           showToast("Update check failed. Please try again.");
         }
       });
@@ -6603,9 +7156,11 @@ async function checkForAppUpdates() {
     }
   } catch (err) {
     console.warn("Update check failed:", err);
-    showToast("Update server is offline. Please ask me about it.");
+    showToast("Could not check for updates right now. Please try again later.");
   } finally {
-    isCheckingForUpdates = false;
+    if (!keepCheckingFlag) {
+      isCheckingForUpdates = false;
+    }
   }
 }
 
@@ -6717,11 +7272,23 @@ function initPwa() {
 
 let openUsernameAuthModalHandler = null;
 
+function resetTransientUiState() {
+  cancelActiveRoll();
+  clearCompletingDecisionHold();
+  closeCalendarDayPopover();
+  inlineSubtaskTaskId = null;
+  isEditingActivities = false;
+  isEditingDailyTasks = false;
+  isEditingScheduledTasks = false;
+  isEditingProcrastination = false;
+}
+
 // Expose state hooks for Firebase cloud sync
 window.DecideForMeApp = {
   openUsernameAuthModal: () => openUsernameAuthModalHandler?.(),
   getState: () => state,
   applyCloudState: (nextState) => {
+    resetTransientUiState();
     const prevLocal = state;
     const mergedNext = {
       ...JSON.parse(JSON.stringify(nextState)),
@@ -6734,7 +7301,6 @@ window.DecideForMeApp = {
     state.lists.forEach(syncListColorReferences);
     checkAndPerformDailyReset(false);
     saveState(true);
-    applyTheme();
     renderAll();
   },
   switchStorageScope: (nextScope, { resetIfMissing = true } = {}) => {
@@ -6743,6 +7309,7 @@ window.DecideForMeApp = {
     if (targetScope === currentScope && !resetIfMissing) {
       return;
     }
+    resetTransientUiState();
     localStorage.setItem(ACTIVE_SCOPE_KEY, targetScope);
     const raw = localStorage.getItem(getStorageKeyForScope(targetScope));
     if (raw) {
@@ -6761,10 +7328,10 @@ window.DecideForMeApp = {
     calYear = logicalToday.getFullYear();
     calMonth = logicalToday.getMonth();
     selectedDateStr = getLogicalTodayStr();
-    applyTheme();
     renderAll();
   },
   resetToDefaultState: () => {
+    resetTransientUiState();
     localStorage.removeItem(getStorageKeyForScope());
     localStorage.setItem(ACTIVE_SCOPE_KEY, "guest");
     localStorage.removeItem(getStorageKeyForScope("guest"));
@@ -6774,7 +7341,6 @@ window.DecideForMeApp = {
     calMonth = logicalToday.getMonth();
     selectedDateStr = getLogicalTodayStr();
     saveState(true);
-    applyTheme();
     renderAll();
   },
   showToast,

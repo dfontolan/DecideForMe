@@ -308,9 +308,9 @@ function resolveFriendStarDisplay(status) {
 
   if (status && status.lastStarTier && status.lastStarTier !== "none" && status.lastStarDate) {
     const diff = diffLocalDays(status.lastStarDate, today);
-    if (diff !== null && diff >= 0 && diff <= 14) {
+    if (diff !== null && diff >= -1 && diff <= 14) {
       displayTier = status.lastStarTier;
-      daysAgo = diff;
+      daysAgo = Math.max(0, diff);
     }
   }
 
@@ -318,7 +318,8 @@ function resolveFriendStarDisplay(status) {
 
   let streak = 0;
   if (status && Number.isFinite(status.streak)) {
-    if (status.streakDate === today || status.streakDate === yesterday) {
+    const streakDiff = status.streakDate ? diffLocalDays(status.streakDate, today) : null;
+    if (status.streakDate === today || status.streakDate === yesterday || streakDiff === -1) {
       streak = status.streak;
     }
   }
@@ -386,6 +387,9 @@ async function fetchFriendStatusOnce(uid, attempt = 0) {
       setTimeout(() => {
         fetchFriendStatusOnce(uid, attempt + 1);
       }, 600 * (attempt + 1));
+    } else {
+      // Allow retry on next modal open instead of burning the 5-minute TTL
+      friendStatusFetchedAt.delete(uid);
     }
   }
 }
@@ -533,6 +537,20 @@ async function loadSocialProfile(user) {
   const cached = readCachedSocialProfile(user.uid);
   if (cached) {
     socialProfile = cached;
+    // Revalidate in the background so nickname edits from other devices propagate
+    getDoc(doc(db, "friendCodes", cached.code))
+      .then((snap) => {
+        if (currentUser?.uid !== user.uid) return;
+        if (snap.exists()) {
+          const data = snap.data();
+          if (data?.uid === user.uid && data?.displayName && data.displayName !== cached.displayName) {
+            socialProfile = { code: cached.code, displayName: data.displayName };
+            writeCachedSocialProfile(user.uid, socialProfile);
+            renderFriendsModal();
+          }
+        }
+      })
+      .catch(() => {});
     return socialProfile;
   }
   try {
@@ -768,7 +786,7 @@ export async function syncDailyStarStatus(summary) {
   }
 
   try {
-    await setDoc(doc(db, "dailyStatus", currentUser.uid), payload, { merge: true });
+    await setDoc(doc(db, "dailyStatus", currentUser.uid), payload);
     lastSyncedStarJson = syncSignature;
     try {
       localStorage.setItem(lastStarSyncStorageKey(currentUser.uid), syncSignature);
@@ -930,13 +948,31 @@ function renderFriendsModal() {
       acceptBtn.type = "button";
       acceptBtn.className = "btn btn-primary btn-xs";
       acceptBtn.textContent = "Accept";
-      acceptBtn.addEventListener("click", () => acceptFriendRequest(req.pairId));
+      acceptBtn.addEventListener("click", async () => {
+        acceptBtn.disabled = true;
+        try {
+          await acceptFriendRequest(req.pairId);
+        } catch (err) {
+          console.warn("Accept friend request failed:", err);
+          acceptBtn.disabled = false;
+          showSocialToast("Could not accept friend request. Please try again.");
+        }
+      });
 
       const declineBtn = document.createElement("button");
       declineBtn.type = "button";
       declineBtn.className = "btn btn-ghost btn-xs";
       declineBtn.textContent = "Decline";
-      declineBtn.addEventListener("click", () => removeFriendship(req.pairId));
+      declineBtn.addEventListener("click", async () => {
+        declineBtn.disabled = true;
+        try {
+          await removeFriendship(req.pairId);
+        } catch (err) {
+          console.warn("Decline friend request failed:", err);
+          declineBtn.disabled = false;
+          showSocialToast("Could not decline request. Please try again.");
+        }
+      });
 
       actions.append(acceptBtn, declineBtn);
       li.append(info, actions);
@@ -960,7 +996,16 @@ function renderFriendsModal() {
       cancelBtn.type = "button";
       cancelBtn.className = "btn btn-ghost btn-xs";
       cancelBtn.textContent = "Cancel";
-      cancelBtn.addEventListener("click", () => removeFriendship(req.pairId));
+      cancelBtn.addEventListener("click", async () => {
+        cancelBtn.disabled = true;
+        try {
+          await removeFriendship(req.pairId);
+        } catch (err) {
+          console.warn("Cancel friend request failed:", err);
+          cancelBtn.disabled = false;
+          showSocialToast("Could not cancel request. Please try again.");
+        }
+      });
 
       li.append(info, cancelBtn);
       pendingList.appendChild(li);
@@ -1046,7 +1091,13 @@ function renderFriendsModal() {
           confirmBtn.addEventListener("click", async () => {
             confirmBtn.disabled = true;
             confirmingRemovePairId = null;
-            await removeFriendship(friend.pairId);
+            try {
+              await removeFriendship(friend.pairId);
+            } catch (err) {
+              console.warn("Remove friend failed:", err);
+              showSocialToast("Could not remove friend. Please try again.");
+              renderFriendsModal();
+            }
           });
 
           const cancelBtn = document.createElement("button");

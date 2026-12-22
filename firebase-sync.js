@@ -341,13 +341,21 @@ const LOCAL_ONLY_STATE_KEYS = [
 ];
 
 function sanitizeCloudState(obj) {
-  const cloned = sanitizeForFirestore(obj);
-  if (cloned && typeof cloned === "object") {
-    for (const key of LOCAL_ONLY_STATE_KEYS) {
-      delete cloned[key];
-    }
+  if (!obj || typeof obj !== "object") return {};
+  const shallow = { ...obj };
+  for (const key of LOCAL_ONLY_STATE_KEYS) {
+    delete shallow[key];
   }
-  return cloned;
+  return JSON.parse(JSON.stringify(shallow));
+}
+
+function serializeCloudState(obj) {
+  if (!obj || typeof obj !== "object") return "{}";
+  const shallow = { ...obj };
+  for (const key of LOCAL_ONLY_STATE_KEYS) {
+    delete shallow[key];
+  }
+  return JSON.stringify(shallow);
 }
 
 const CRYPTO_PEPPER = "DecideForMe-Sync-v1-2026";
@@ -419,10 +427,11 @@ async function getUserCryptoKey(uid) {
   return key;
 }
 
-async function encryptStatePayload(uid, stateObj) {
+async function encryptStatePayload(uid, stateOrJson) {
   const key = await getUserCryptoKey(uid);
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const encoded = new TextEncoder().encode(JSON.stringify(stateObj));
+  const jsonStr = typeof stateOrJson === "string" ? stateOrJson : JSON.stringify(stateOrJson);
+  const encoded = new TextEncoder().encode(jsonStr);
   const cipherBuffer = await crypto.subtle.encrypt(
     { name: "AES-GCM", iv },
     key,
@@ -498,16 +507,13 @@ function updateAccountUI(user) {
   const googleBtn = document.getElementById("btn-google-signin");
   const usernameBtn = document.getElementById("btn-username-signin");
   const signOutBtn = document.getElementById("btn-google-signout");
-  const deleteAccountBtns = [
-    document.getElementById("btn-delete-account"),
-    document.getElementById("btn-delete-account-footer")
-  ];
+  const deleteAccountBtn = document.getElementById("btn-delete-account");
 
   const accountType = getAccountType(user);
   const isSignedInAccount = accountType === "google" || accountType === "username";
-  deleteAccountBtns.forEach((btn) => {
-    if (btn) btn.classList.toggle("hidden", !isSignedInAccount);
-  });
+  if (deleteAccountBtn) {
+    deleteAccountBtn.classList.toggle("hidden", !isSignedInAccount);
+  }
 
   if (!user || accountType === "guest") {
     if (labelEl) labelEl.textContent = "Guest";
@@ -593,6 +599,9 @@ function isUntouchedDefaultState(s) {
   const hasStars = s.dailyStarsByDate && Object.keys(s.dailyStarsByDate).length > 0;
   const hasNotes = s.dailyNotesByDate && Object.keys(s.dailyNotesByDate).length > 0;
   const hasRerolls = s.rerollsByDate && Object.keys(s.rerollsByDate).length > 0;
+  const hasTravel =
+    Boolean(s.travelMode) ||
+    (s.travelDatesByDate && Object.keys(s.travelDatesByDate).length > 0);
   const hasActiveDecision = Boolean(s.activeDecision);
   const hasDeletedIds = s.deletedIds && Object.keys(s.deletedIds).length > 0;
   const hasResetAt = typeof s.resetAt === "number" && s.resetAt > 0;
@@ -603,6 +612,7 @@ function isUntouchedDefaultState(s) {
     hasStars ||
     hasNotes ||
     hasRerolls ||
+    hasTravel ||
     hasActiveDecision ||
     hasDeletedIds ||
     hasResetAt
@@ -710,6 +720,44 @@ function mergeLocalAndCloudState(localState, cloudState, preferLocal = false) {
   const primary = preferLocal ? cleanLocal : cleanCloud;
   const secondary = preferLocal ? cleanCloud : cleanLocal;
 
+  const mergedStars = {};
+  const rawStars = { ...(secondary.dailyStarsByDate || {}), ...(primary.dailyStarsByDate || {}) };
+  for (const [dateKey, val] of Object.entries(rawStars)) {
+    if (val && !deletedIds[`star_${dateKey}`]) {
+      mergedStars[dateKey] = val;
+    }
+  }
+
+  const mergedNotes = {};
+  const rawNotes = { ...(secondary.dailyNotesByDate || {}), ...(primary.dailyNotesByDate || {}) };
+  for (const [dateKey, val] of Object.entries(rawNotes)) {
+    if (typeof val === "string" && val.trim() && !deletedIds[`note_${dateKey}`]) {
+      mergedNotes[dateKey] = val;
+    }
+  }
+
+  const mergedRerolls = {};
+  const secRerolls = secondary.rerollsByDate || {};
+  const priRerolls = primary.rerollsByDate || {};
+  const allRerollDates = new Set([...Object.keys(secRerolls), ...Object.keys(priRerolls)]);
+  for (const dateKey of allRerollDates) {
+    const count = Math.max(Number(secRerolls[dateKey]) || 0, Number(priRerolls[dateKey]) || 0);
+    if (count > 0) {
+      mergedRerolls[dateKey] = count;
+    }
+  }
+
+  const mergedTravelDates = {};
+  const rawTravelDates = {
+    ...(secondary.travelDatesByDate || {}),
+    ...(primary.travelDatesByDate || {})
+  };
+  for (const [dateKey, val] of Object.entries(rawTravelDates)) {
+    if (val && !deletedIds[`travel_${dateKey}`]) {
+      mergedTravelDates[dateKey] = true;
+    }
+  }
+
   return {
     ...primary,
     deletedIds,
@@ -725,16 +773,17 @@ function mergeLocalAndCloudState(localState, cloudState, preferLocal = false) {
     logs: mergeById(primary.logs, secondary.logs, deletedIds).sort(
       (a, b) => new Date(a.timestamp || 0) - new Date(b.timestamp || 0)
     ),
-    dailyStarsByDate: { ...(secondary.dailyStarsByDate || {}), ...(primary.dailyStarsByDate || {}) },
-    dailyNotesByDate: { ...(secondary.dailyNotesByDate || {}), ...(primary.dailyNotesByDate || {}) },
-    rerollsByDate: { ...(secondary.rerollsByDate || {}), ...(primary.rerollsByDate || {}) }
+    dailyStarsByDate: mergedStars,
+    dailyNotesByDate: mergedNotes,
+    rerollsByDate: mergedRerolls,
+    travelMode: Boolean(primary.travelMode),
+    travelDatesByDate: mergedTravelDates
   };
 }
 
-async function writeStateToFirestore(user, stateObj, forceMetadataUpdate = false) {
+async function writeStateToFirestore(user, stateOrJson, forceMetadataUpdate = false) {
   if (!user) return;
-  const sanitized = sanitizeCloudState(stateObj);
-  const json = JSON.stringify(sanitized);
+  const json = typeof stateOrJson === "string" ? stateOrJson : serializeCloudState(stateOrJson);
   if (json === lastSyncedJson && !forceMetadataUpdate) {
     setSyncStatus("synced");
     return;
@@ -744,7 +793,7 @@ async function writeStateToFirestore(user, stateObj, forceMetadataUpdate = false
   setSyncStatus("syncing");
   try {
     const [encrypted, swCacheVersion] = await Promise.all([
-      encryptStatePayload(user.uid, sanitized),
+      encryptStatePayload(user.uid, json),
       getActiveSwCacheVersion()
     ]);
     const docData = {
@@ -767,7 +816,6 @@ async function writeStateToFirestore(user, stateObj, forceMetadataUpdate = false
 }
 
 function scheduleSave(stateObj) {
-  const sanitized = sanitizeCloudState(stateObj);
   if (!currentUser) {
     const expectedOwner = getExpectedAuthOwner();
     if (expectedOwner && expectedOwner.accountType !== "guest") {
@@ -777,10 +825,11 @@ function scheduleSave(stateObj) {
     setSyncStatus("offline", "Local only");
     return;
   }
-  if (JSON.stringify(sanitized) === lastSyncedJson && !pendingState) {
+  const json = serializeCloudState(stateObj);
+  if (json === lastSyncedJson && !pendingState) {
     return;
   }
-  pendingState = sanitized;
+  pendingState = json;
   setSyncStatus("syncing");
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
@@ -802,17 +851,22 @@ function flushSave() {
   }
 
   activeFlushPromise = (async () => {
+    let inFlight = null;
     try {
       while (currentUser && pendingState) {
         if (saveTimer) {
           clearTimeout(saveTimer);
           saveTimer = null;
         }
-        const toSave = pendingState;
+        inFlight = pendingState;
         pendingState = null;
-        await writeStateToFirestore(currentUser, toSave);
+        await writeStateToFirestore(currentUser, inFlight);
+        inFlight = null;
       }
     } catch (err) {
+      if (inFlight && !pendingState) {
+        pendingState = inFlight;
+      }
       console.warn("Firestore save deferred/failed:", err);
       setSyncStatus("error");
     } finally {
@@ -828,13 +882,19 @@ async function reconcileInitialSnapshot(user, snapshot, preSignInState) {
   const localLatest = preSignInState || window.DecideForMeApp?.getState();
 
   if (!snapshot.exists()) {
-    if (localLatest && !(user.isAnonymous && isUntouchedDefaultState(localLatest))) {
+    if (localLatest) {
       if (saveTimer) {
         clearTimeout(saveTimer);
         saveTimer = null;
       }
-      pendingState = null;
-      await writeStateToFirestore(user, localLatest, true);
+      const serializedLocal = serializeCloudState(localLatest);
+      try {
+        await writeStateToFirestore(user, serializedLocal, true);
+        pendingState = null;
+      } catch (err) {
+        pendingState = serializedLocal;
+        throw err;
+      }
     } else {
       setSyncStatus("synced");
     }
@@ -877,8 +937,13 @@ async function reconcileInitialSnapshot(user, snapshot, preSignInState) {
       clearTimeout(saveTimer);
       saveTimer = null;
     }
-    pendingState = null;
-    await writeStateToFirestore(user, merged, needsMetadataUpdate);
+    try {
+      await writeStateToFirestore(user, mergedJson, needsMetadataUpdate);
+      pendingState = null;
+    } catch (err) {
+      pendingState = mergedJson;
+      throw err;
+    }
     if (mergedJson !== cloudJson && !hasPendingLocal) {
       notifyToast("Local data merged with your cloud account!");
     }
@@ -919,16 +984,21 @@ async function attachUserSync(user) {
 async function refreshUserFromCloudOnFocus() {
   const user = currentUser;
   if (!user || user.isAnonymous) return;
-  if (saveTimer !== null || pendingState !== null || activeFlushPromise !== null) return;
+  if (activeFlushPromise !== null) return;
+  if (pendingState !== null || saveTimer !== null) {
+    // Retry flushing unsynced local edits first instead of discarding them
+    flushSave();
+    return;
+  }
   if (Date.now() - lastUserSyncAt < USER_SYNC_COOLDOWN_MS) return;
   if (activeUserRefreshPromise) return activeUserRefreshPromise;
 
   const myGen = attachGeneration;
-  lastUserSyncAt = Date.now();
 
   activeUserRefreshPromise = (async () => {
     try {
       const snapshot = await getDoc(doc(db, "users", user.uid));
+      lastUserSyncAt = Date.now();
       if (myGen !== attachGeneration || currentUser?.uid !== user.uid) return;
       if (saveTimer !== null || pendingState !== null || activeFlushPromise !== null) return;
       if (!snapshot.exists()) return;
@@ -939,9 +1009,18 @@ async function refreshUserFromCloudOnFocus() {
       const remoteJson = JSON.stringify(cleanRemote);
       if (remoteJson === lastSyncedJson) return;
 
+      const localLatest = window.DecideForMeApp?.getState();
+      const cleanLocal = localLatest ? sanitizeCloudState(localLatest) : null;
+      const merged = mergeLocalAndCloudState(cleanLocal, cleanRemote, false);
+      const mergedJson = JSON.stringify(merged);
+
       lastSyncedJson = remoteJson;
-      window.DecideForMeApp?.applyCloudState(cleanRemote);
-      setSyncStatus("synced");
+      window.DecideForMeApp?.applyCloudState(merged);
+      if (mergedJson !== remoteJson) {
+        await writeStateToFirestore(user, mergedJson);
+      } else {
+        setSyncStatus("synced");
+      }
     } catch (err) {
       console.warn("Firestore focus refresh error:", err);
     } finally {
@@ -954,7 +1033,9 @@ async function refreshUserFromCloudOnFocus() {
 
 async function signInWithGoogle() {
   try {
-    const localSnapshot = !currentUser || currentUser.isAnonymous
+    const expectedOwner = getExpectedAuthOwner();
+    const isTrueGuest = !expectedOwner || expectedOwner.accountType === "guest";
+    const localSnapshot = (!currentUser || currentUser.isAnonymous) && isTrueGuest
       ? window.DecideForMeApp?.getState()
       : null;
     pendingPreSignInLocalState = localSnapshot ? sanitizeForFirestore(localSnapshot) : null;
@@ -986,7 +1067,9 @@ async function signInWithUsername(rawUsername, password, isSignUp) {
     );
   }
 
-  const localSnapshot = !currentUser || currentUser.isAnonymous
+  const expectedOwner = getExpectedAuthOwner();
+  const isTrueGuest = !expectedOwner || expectedOwner.accountType === "guest";
+  const localSnapshot = (!currentUser || currentUser.isAnonymous) && isTrueGuest
     ? window.DecideForMeApp?.getState()
     : null;
   pendingPreSignInLocalState = localSnapshot ? sanitizeForFirestore(localSnapshot) : null;
@@ -1024,6 +1107,10 @@ async function signInWithUsername(rawUsername, password, isSignUp) {
 async function signOut() {
   try {
     await flushSave();
+    if (pendingState) {
+      notifyToast("Could not sync your latest changes before signing out. Please reconnect and try again.");
+      return;
+    }
     isExplicitSignOut = true;
     clearExpectedAuthOwner();
     lastSyncedJson = "";
@@ -1146,10 +1233,13 @@ async function deleteAccount() {
     saveTimer = null;
   }
   pendingState = null;
+  if (activeFlushPromise) {
+    await activeFlushPromise.catch(() => {});
+  }
 
   try {
     const lastSignInMs = Date.parse(user.metadata?.lastSignInTime || "") || 0;
-    const isRecentLogin = lastSignInMs > 0 && Date.now() - lastSignInMs < 4 * 60 * 1000;
+    const isRecentLogin = lastSignInMs > 0 && Date.now() - lastSignInMs < 2 * 60 * 1000;
     if (!isRecentLogin) {
       const verified = await reauthenticateForDeletion(user);
       if (!verified) {
@@ -1157,6 +1247,9 @@ async function deleteAccount() {
         return;
       }
     }
+
+    isExplicitSignOut = true;
+    clearExpectedAuthOwner();
 
     try {
       await cleanupSocialAccountData(user.uid);
@@ -1171,6 +1264,8 @@ async function deleteAccount() {
       if (authErr.code === "auth/requires-recent-login") {
         const verified = await reauthenticateForDeletion(user);
         if (!verified) {
+          isExplicitSignOut = false;
+          setExpectedAuthOwner(user);
           notifyToast("Account deletion cancelled.");
           await attachUserSync(user);
           return;
@@ -1183,11 +1278,14 @@ async function deleteAccount() {
       }
     }
 
-    clearExpectedAuthOwner();
     lastSyncedJson = "";
     window.DecideForMeApp?.resetToDefaultState();
     notifyToast("Your account and cloud data have been permanently deleted.");
   } catch (err) {
+    isExplicitSignOut = false;
+    if (auth.currentUser) {
+      setExpectedAuthOwner(auth.currentUser);
+    }
     if (err.code === "auth/popup-closed-by-user" || err.code === "auth/cancelled-popup-request") {
       notifyToast("Account deletion cancelled.");
       return;
@@ -1276,21 +1374,17 @@ document.addEventListener("visibilitychange", () => {
     refreshUserFromCloudOnFocus();
   }
 });
+window.addEventListener("online", () => {
+  if (!currentUser) return;
+  if (pendingState) {
+    flushSave();
+  } else {
+    refreshUserFromCloudOnFocus();
+  }
+});
 window.addEventListener("beforeunload", () => {
   flushSave();
 });
-
-if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
-  navigator.serviceWorker.addEventListener("controllerchange", () => {
-    if (!currentUser) return;
-    if (saveTimer !== null || pendingState !== null || activeFlushPromise !== null) return;
-    const state = window.DecideForMeApp?.getState();
-    if (!state) return;
-    writeStateToFirestore(currentUser, state, true).catch((err) => {
-      console.warn("Failed to sync updated SW cache version:", err);
-    });
-  });
-}
 
 window.DecideForMeCloud = {
   scheduleSave,

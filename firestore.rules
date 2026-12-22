@@ -8,20 +8,67 @@ service cloud.firestore {
     // ===============================================================
     //
     // Collection: users
-    // Document ID: {userId} (matches Firebase Auth UID, including anonymous/guest, Google Sign-In, & username/password)
+    // Document ID: {userId} (matches Firebase Auth UID for non-guest Google or username/password accounts)
     // Formats:
     //   1. Encrypted client-side state format:
     //      - payload: string (required, 1..1048576 bytes) - encrypted DecideForMe app state
     //      - iv: string (required, 1..128 bytes) - initialization vector
     //      - v: int (required, == 1) - encryption schema version
     //      - updatedAt: timestamp (required) - last sync timestamp
-    //      - accountType: string (optional, 'guest' | 'google' | 'username') - authentication provider type
+    //      - accountType: string (optional, 'google' | 'username') - authentication provider type
     //      - swCacheVersion: string (optional, 1..64 bytes) - active service worker cache version
     //   2. Legacy plaintext state format (backwards compatibility):
     //      - state: map (required, max 50 top-level keys) - serialized DecideForMe app state
     //      - updatedAt: timestamp (required) - last sync timestamp
-    //      - accountType: string (optional, 'guest' | 'google' | 'username') - authentication provider type
+    //      - accountType: string (optional, 'google' | 'username') - authentication provider type
     //      - swCacheVersion: string (optional, 1..64 bytes) - active service worker cache version
+    //
+    // Collection: friendCodes
+    // Document ID: {code} (6-digit string ^[0-9]{6}$)
+    // Fields:
+    //   - uid: string (required, immutable, == owner auth uid)
+    //   - displayName: string (required, 1..24 chars)
+    //   - createdAt: timestamp (required, immutable)
+    //
+    // Collection: friendships
+    // Document ID: {pairId} (deterministic sorted "{uidA}_{uidB}")
+    // Fields:
+    //   - users: list<string> (required, size 2, sorted, immutable)
+    //   - status: string (required, 'pending' -> 'accepted' by non-requester)
+    //   - requestedBy: string (required, immutable, == requester auth uid)
+    //   - names: map<uid, string> (required, keys subset of users, each value 1..24 chars; users may only update own key)
+    //   - createdAt: timestamp (required, immutable)
+    //   - updatedAt: timestamp (required)
+    //
+    // Collection: dailyStatus
+    // Document ID: {userId} (owner auth uid)
+    // Fields:
+    //   - streak: int (required, >= 0)
+    //   - streakDate: string (required, YYYY-MM-DD)
+    //   - lastStarDate: string (optional, YYYY-MM-DD)
+    //   - lastStarTier: string (optional, 'none' | 'bronze' | 'silver' | 'gold')
+    //   - code: string (optional, ^[0-9]{6}$)
+    //   - friendUids: list<string> (optional, <= 200)
+    //   - updatedAt: timestamp (required)
+    //
+    // Collection: nudges
+    // Document ID: {fromUid}_{toUid}_{YYYY-MM-DD}
+    // Fields:
+    //   - fromUid: string (required, == auth uid)
+    //   - toUid: string (required, accepted friend != auth uid)
+    //   - fromName: string (required, 1..24 chars)
+    //   - tier: string (required, 'none' | 'bronze' | 'silver' | 'gold')
+    //   - senderTheme: string (optional, 'dark' | 'astrology' | 'tarot' | 'win95' | 'satc')
+    //   - messageIndex: int (required, >= 0)
+    //   - date: string (required, YYYY-MM-DD)
+    //   - createdAt: timestamp (required)
+    //
+    // Collection: stats
+    // Document ID: {dateStr} (YYYY-MM-DD)
+    // Fields:
+    //   - guestVisits, guestSpins, guestCompletions, guestActions: int (optional, increment-only by +1; writable without auth)
+    //   - userVisits, userSpins, userCompletions, userActions: int (optional, increment-only by +1; requires non-guest auth)
+    //   - updatedAt: timestamp (required)
     //
     // ===============================================================
 
@@ -29,7 +76,7 @@ service cloud.firestore {
     // Helper Functions
     // ===============================================================
 
-    // Check if the user is authenticated (covers Google Sign-In and Anonymous Auth)
+    // Check if the user is authenticated
     function isAuthenticated() {
       return request.auth != null;
     }
@@ -50,6 +97,13 @@ service cloud.firestore {
       return uidA < uidB ? uidA + '_' + uidB : uidB + '_' + uidA;
     }
 
+    // Check if the caller is one of the two UIDs encoded in a friendship pairId
+    function isPairIdMember(pairId) {
+      return pairId.split('_').size() == 2 &&
+             (pairId.split('_')[0] == request.auth.uid ||
+              pairId.split('_')[1] == request.auth.uid);
+    }
+
     // Check if the caller and otherUid have an accepted friendship
     function isAcceptedFriend(otherUid) {
       let pairId = friendshipPairId(request.auth.uid, otherUid);
@@ -67,13 +121,23 @@ service cloud.firestore {
       return request.resource.data.keys().hasOnly(fields);
     }
 
+    // Validate a 1..24 character display name / nickname
+    function isValidDisplayName(name) {
+      return name is string && name.size() >= 1 && name.size() <= 24;
+    }
+
+    // Validate YYYY-MM-DD date string format
+    function isValidYmdDate(dateStr) {
+      return dateStr is string && dateStr.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
     // ===============================================================
     // Domain Validators (Used in both create and update)
     // ===============================================================
 
     function hasValidCommonUserFields(data) {
       return data.updatedAt is timestamp &&
-             (!('accountType' in data) || (data.accountType is string && data.accountType in ['guest', 'google', 'username'])) &&
+             (!('accountType' in data) || (data.accountType is string && data.accountType in ['google', 'username'])) &&
              (!('swCacheVersion' in data) || (data.swCacheVersion is string && data.swCacheVersion.size() > 0 && data.swCacheVersion.size() <= 64));
     }
 
@@ -103,6 +167,27 @@ service cloud.firestore {
       return isValidEncryptedUserState(data) || isValidLegacyUserState(data);
     }
 
+    function isValidFriendCode(data) {
+      return hasOnlyAllowedFields(['uid', 'displayName', 'createdAt']) &&
+             hasRequiredFields(['uid', 'displayName', 'createdAt']) &&
+             data.uid == request.auth.uid &&
+             isValidDisplayName(data.displayName) &&
+             data.createdAt is timestamp;
+    }
+
+    function isValidDailyStatus(data) {
+      return hasOnlyAllowedFields(['lastStarDate', 'lastStarTier', 'streak', 'streakDate', 'code', 'friendUids', 'updatedAt']) &&
+             hasRequiredFields(['streak', 'streakDate', 'updatedAt']) &&
+             (!('lastStarDate' in data) || isValidYmdDate(data.lastStarDate)) &&
+             (!('lastStarTier' in data) || data.lastStarTier in ['none', 'bronze', 'silver', 'gold']) &&
+             (!('code' in data) || (data.code is string && data.code.matches('^[0-9]{6}$'))) &&
+             (!('friendUids' in data) || (data.friendUids is list && data.friendUids.size() <= 200)) &&
+             data.streak is int &&
+             data.streak >= 0 &&
+             isValidYmdDate(data.streakDate) &&
+             data.updatedAt is timestamp;
+    }
+
     // ===============================================================
     // Collection Rules
     // ===============================================================
@@ -120,27 +205,19 @@ service cloud.firestore {
       allow list: if isNonGuest() && resource.data.uid == request.auth.uid;
       allow create: if isNonGuest() &&
                        code.matches('^[0-9]{6}$') &&
-                       hasOnlyAllowedFields(['uid', 'displayName', 'createdAt']) &&
-                       hasRequiredFields(['uid', 'displayName', 'createdAt']) &&
-                       request.resource.data.uid == request.auth.uid &&
-                       request.resource.data.displayName is string &&
-                       request.resource.data.displayName.size() >= 1 &&
-                       request.resource.data.displayName.size() <= 24 &&
-                       request.resource.data.createdAt is timestamp;
+                       isValidFriendCode(request.resource.data);
       allow update: if isNonGuest() &&
                        resource.data.uid == request.auth.uid &&
-                       request.resource.data.uid == request.auth.uid &&
-                       hasOnlyAllowedFields(['uid', 'displayName', 'createdAt']) &&
-                       hasRequiredFields(['uid', 'displayName', 'createdAt']) &&
-                       request.resource.data.displayName is string &&
-                       request.resource.data.displayName.size() >= 1 &&
-                       request.resource.data.displayName.size() <= 24;
+                       isValidFriendCode(request.resource.data) &&
+                       request.resource.data.createdAt == resource.data.createdAt;
       allow delete: if isNonGuest() && resource.data.uid == request.auth.uid;
     }
 
     // Friendships & pending friend requests
     match /friendships/{pairId} {
-      allow get: if isNonGuest() && (resource == null || (request.auth.uid in resource.data.users));
+      allow get: if isNonGuest() &&
+                    ((resource == null && isPairIdMember(pairId)) ||
+                     (resource != null && request.auth.uid in resource.data.users));
       allow list: if isNonGuest() && (request.auth.uid in resource.data.users);
       allow create: if isNonGuest() &&
                        hasOnlyAllowedFields(['users', 'status', 'requestedBy', 'names', 'createdAt', 'updatedAt']) &&
@@ -154,12 +231,28 @@ service cloud.firestore {
                        request.auth.uid in request.resource.data.users &&
                        request.resource.data.requestedBy == request.auth.uid &&
                        request.resource.data.status == 'pending' &&
-                       request.resource.data.names is map;
+                       request.resource.data.names is map &&
+                       request.resource.data.names.keys().hasOnly(request.resource.data.users) &&
+                       (!(request.resource.data.users[0] in request.resource.data.names) ||
+                        isValidDisplayName(request.resource.data.names[request.resource.data.users[0]])) &&
+                       (!(request.resource.data.users[1] in request.resource.data.names) ||
+                        isValidDisplayName(request.resource.data.names[request.resource.data.users[1]])) &&
+                       request.resource.data.createdAt is timestamp &&
+                       request.resource.data.updatedAt is timestamp;
       allow update: if isNonGuest() &&
                        (request.auth.uid in resource.data.users) &&
                        hasOnlyAllowedFields(['users', 'status', 'requestedBy', 'names', 'createdAt', 'updatedAt']) &&
+                       hasRequiredFields(['users', 'status', 'requestedBy', 'names', 'createdAt', 'updatedAt']) &&
                        request.resource.data.users == resource.data.users &&
                        request.resource.data.requestedBy == resource.data.requestedBy &&
+                       request.resource.data.createdAt == resource.data.createdAt &&
+                       request.resource.data.updatedAt is timestamp &&
+                       request.resource.data.names is map &&
+                       request.resource.data.names.keys().hasOnly(resource.data.users) &&
+                       request.resource.data.names.diff(resource.data.names).affectedKeys().hasOnly([request.auth.uid]) &&
+                       (!(request.auth.uid in request.resource.data.names.diff(resource.data.names).affectedKeys()) ||
+                        (request.auth.uid in request.resource.data.names &&
+                         isValidDisplayName(request.resource.data.names[request.auth.uid]))) &&
                        ((resource.data.status == 'pending' &&
                          request.resource.data.status == 'accepted' &&
                          request.auth.uid != resource.data.requestedBy) ||
@@ -169,19 +262,10 @@ service cloud.firestore {
 
     // Daily star tier & streak summary (readable only by owner or accepted friends)
     match /dailyStatus/{userId} {
-      allow read: if isNonGuest() && (isOwner(userId) || ('friendUids' in resource.data && request.auth.uid in resource.data.friendUids) || (!('friendUids' in resource.data) && isAcceptedFriend(userId)));
+      allow read: if isNonGuest() && (isOwner(userId) || isAcceptedFriend(userId));
       allow create, update: if isOwner(userId) &&
                                isNonGuest() &&
-                               hasOnlyAllowedFields(['lastStarDate', 'lastStarTier', 'streak', 'streakDate', 'code', 'friendUids', 'updatedAt']) &&
-                               hasRequiredFields(['streak', 'streakDate', 'updatedAt']) &&
-                               (!('lastStarDate' in request.resource.data) || request.resource.data.lastStarDate is string) &&
-                               (!('lastStarTier' in request.resource.data) || request.resource.data.lastStarTier in ['none', 'bronze', 'silver', 'gold']) &&
-                               (!('code' in request.resource.data) || (request.resource.data.code is string && request.resource.data.code.matches('^[0-9]{6}$'))) &&
-                               (!('friendUids' in request.resource.data) || (request.resource.data.friendUids is list && request.resource.data.friendUids.size() <= 200)) &&
-                               request.resource.data.streak is int &&
-                               request.resource.data.streak >= 0 &&
-                               request.resource.data.streakDate is string &&
-                               request.resource.data.updatedAt is timestamp;
+                               isValidDailyStatus(request.resource.data);
       allow delete: if isOwner(userId) && isNonGuest();
     }
 
@@ -195,14 +279,12 @@ service cloud.firestore {
                        request.resource.data.toUid is string &&
                        request.resource.data.toUid != request.auth.uid &&
                        isAcceptedFriend(request.resource.data.toUid) &&
-                       request.resource.data.fromName is string &&
-                       request.resource.data.fromName.size() >= 1 &&
-                       request.resource.data.fromName.size() <= 24 &&
+                       isValidDisplayName(request.resource.data.fromName) &&
                        request.resource.data.tier in ['none', 'bronze', 'silver', 'gold'] &&
                        (!('senderTheme' in request.resource.data) || request.resource.data.senderTheme in ['dark', 'astrology', 'tarot', 'win95', 'satc']) &&
                        request.resource.data.messageIndex is int &&
                        request.resource.data.messageIndex >= 0 &&
-                       request.resource.data.date is string &&
+                       isValidYmdDate(request.resource.data.date) &&
                        nudgeId == request.auth.uid + '_' + request.resource.data.toUid + '_' + request.resource.data.date &&
                        request.resource.data.createdAt is timestamp;
     }
@@ -218,9 +300,11 @@ service cloud.firestore {
 
     function isValidStatsCreate(data) {
       let allowed = ['guestVisits', 'userVisits', 'guestSpins', 'userSpins', 'guestCompletions', 'userCompletions', 'guestActions', 'userActions', 'updatedAt'];
+      let userFields = ['userVisits', 'userSpins', 'userCompletions', 'userActions'];
       return hasOnlyAllowedFields(allowed) &&
              hasRequiredFields(['updatedAt']) &&
              data.updatedAt is timestamp &&
+             (!data.keys().hasAny(userFields) || isNonGuest()) &&
              (!('guestVisits' in data) || data.guestVisits == 1) &&
              (!('userVisits' in data) || data.userVisits == 1) &&
              (!('guestSpins' in data) || data.guestSpins == 1) &&
@@ -233,7 +317,9 @@ service cloud.firestore {
 
     function isValidStatsUpdate(data, existing) {
       let allowed = ['guestVisits', 'userVisits', 'guestSpins', 'userSpins', 'guestCompletions', 'userCompletions', 'guestActions', 'userActions', 'updatedAt'];
+      let userFields = ['userVisits', 'userSpins', 'userCompletions', 'userActions'];
       return data.diff(existing).affectedKeys().hasOnly(allowed) &&
+             (!data.diff(existing).affectedKeys().hasAny(userFields) || isNonGuest()) &&
              data.updatedAt is timestamp &&
              isStatFieldIncrement('guestVisits', data, existing) &&
              isStatFieldIncrement('userVisits', data, existing) &&
@@ -247,8 +333,8 @@ service cloud.firestore {
 
     match /stats/{dateStr} {
       allow read: if false;
-      allow create: if dateStr.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') && isValidStatsCreate(request.resource.data);
-      allow update: if dateStr.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') && isValidStatsUpdate(request.resource.data, resource.data);
+      allow create: if isValidYmdDate(dateStr) && isValidStatsCreate(request.resource.data);
+      allow update: if isValidYmdDate(dateStr) && isValidStatsUpdate(request.resource.data, resource.data);
     }
 
     // Default deny all other paths
