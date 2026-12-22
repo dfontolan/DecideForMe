@@ -216,7 +216,7 @@ async function handleSingleUser(opts, backup) {
   }
 
   const backupState = await decryptUserDoc(uid, backupUserDoc);
-  const backupSummary = summarizeUserState(backupState);
+  const backupSummary = await summarizeUserState(backupState);
 
   let db = null;
   let liveUserDoc = null;
@@ -235,7 +235,7 @@ async function handleSingleUser(opts, backup) {
     liveDailyStatus = liveStatusSnap.exists ? liveStatusSnap.data() : null;
     if (liveUserDoc) {
       liveState = await decryptUserDoc(uid, liveUserDoc);
-      liveSummary = summarizeUserState(liveState);
+      liveSummary = await summarizeUserState(liveState);
     }
   }
 
@@ -267,7 +267,7 @@ async function handleSingleUser(opts, backup) {
     opts.mode === "full"
       ? buildFullRollbackState(backupState, nowMs)
       : buildStreakOnlyMergedState(liveState, backupState, nowMs);
-  const targetSummary = summarizeUserState(targetState);
+  const targetSummary = await summarizeUserState(targetState);
 
   printSummaryTable(`RESULTING STATE (mode=${opts.mode})`, targetSummary);
 
