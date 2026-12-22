@@ -286,7 +286,7 @@ export const THEME_NUDGE_PRESETS = {
       "{name} says: LET'S FUCKING GO!! THE SUN CARD!! GOLD STAR!! ⭐ 🃏",
       "{name} saw your Gold Star! ⭐ STRAIGHT MAJOR ARCANA BEAST MODE!! 💪",
       "{name} says: GOLD STAR BABY!! ⭐ DESTINY UNLOCKED!! 🏆",
-      "{name} is celebrating your Gold Star! ⭐ UNSTOPPABLE!! 🔥",
+      "{name} is celebrating your Gold Star! ⭐ A FLAWLESS FULL SPREAD!! 🔥",
       "{name} says: GOLD STAR!! ★ THE WORLD CARD ENERGY!! ⭐ 🃏",
       "{name} yells: ALL CARDS UPRIGHT!! LEGENDARY GOLD STAR!! ⭐ ✨"
     ]
@@ -320,7 +320,7 @@ export const THEME_NUDGE_PRESETS = {
       "{name} says: LET'S FUCKING GO!! GOLD STAR.EXE!! ⭐ 🖥️",
       "{name} saw your Gold Star! ⭐ ZERO CRASHES, PURE BEAST MODE!! 💾",
       "{name} says: GOLD STAR BABY!! ⭐ MAX RAM ENERGY!! 🚀",
-      "{name} is celebrating your Gold Star! ⭐ UNSTOPPABLE!! 🏆",
+      "{name} is celebrating your Gold Star! ⭐ ZERO BLUE SCREENS TODAY!! 🏆",
       "{name} says: GOLD STAR!! ★ 100% COMPLETE, NO ERRORS!! ⭐ 🖥️",
       "{name} yells: HIGH SCORE IN PINBALL ENERGY!! GOLD STAR!! ⭐ 🏆"
     ]
@@ -354,7 +354,7 @@ export const THEME_NUDGE_PRESETS = {
       "{name} says: LET'S FUCKING GO!! GOLD STAR, DARLING!! ⭐ 👠",
       "{name} saw your Gold Star! ⭐ PURE MANOLO BEAST MODE!! 🍸",
       "{name} says: GOLD STAR BABY!! ⭐ ICONIC!! 🏆",
-      "{name} is celebrating your Gold Star! ⭐ UNSTOPPABLE!! 💅",
+      "{name} is celebrating your Gold Star! ⭐ STRAIGHT OFF THE RUNWAY!! 💅",
       "{name} says: GOLD STAR!! ★ FRONT PAGE OF VOGUE ENERGY!! ⭐ 💋",
       "{name} yells: GOLD STAR, HONEY!! ★ ROUND OF COSMOS!! ⭐ 🍸"
     ]
@@ -388,7 +388,7 @@ export const THEME_NUDGE_PRESETS = {
       "{name} says: LET'S FUCKING GO!! TREE-TOPPER GOLD STAR!! ⭐ 🎄",
       "{name} saw your Gold Star! ⭐ PURE HOLIDAY MAGIC!! 🎅",
       "{name} says: GOLD STAR BABY!! ⭐ BEST GIFT ALL SEASON!! 🎁",
-      "{name} is celebrating your Gold Star! ⭐ UNSTOPPABLE!! 🔔",
+      "{name} is celebrating your Gold Star! ⭐ SLEIGHED IT ALL DAY!! 🔔",
       "{name} says: GOLD STAR!! ★ #1 ON THE NICE LIST!! ⭐ 📜",
       "{name} yells: CHRISTMAS MIRACLE!! GOLD STAR!! ⭐ ✨"
     ]
