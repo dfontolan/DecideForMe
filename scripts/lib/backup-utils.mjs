@@ -13,11 +13,6 @@ import {
   createDecipheriv
 } from "node:crypto";
 import { gzipSync, gunzipSync } from "node:zlib";
-import {
-  computeStreakAndFreezes,
-  getStarStatusForDate,
-  getLogicalTodayStr
-} from "../../logic.js";
 
 // Must match firebase-sync.js exactly so restored docs decrypt seamlessly in the PWA
 export const CRYPTO_PEPPER = "DecideForMe-Sync-v1-2026";
@@ -434,11 +429,17 @@ export function buildStreakOnlyMergedState(liveState, backupState, nowMs = Date.
 /**
  * Computes a human-readable summary & streak metrics for a decrypted user state
  * using the app's exact `computeStreakAndFreezes` engine.
+ * Lazily imports `logic.js` so `backup-firestore.mjs` has no dependency on frontend files.
  */
-export function summarizeUserState(state, nowObj = new Date()) {
+export async function summarizeUserState(state, nowObj = new Date()) {
   if (!state || typeof state !== "object") {
     return null;
   }
+  const {
+    computeStreakAndFreezes,
+    getStarStatusForDate,
+    getLogicalTodayStr
+  } = await import("../../logic.js");
   const streakInfo = computeStreakAndFreezes(state, nowObj);
   const logs = Array.isArray(state.logs) ? state.logs : [];
   const logDates = new Set(logs.map((l) => l?.date).filter(Boolean));
