@@ -570,13 +570,13 @@ function trackAnalyticsEvent(eventName, params = {}) {
  * When a new logical day begins, re-checks all activity options across all lists
  * and resets Daily Tasks checkboxes for the new day.
  */
-function checkAndPerformDailyReset(shouldRender = false) {
+function checkAndPerformDailyReset(shouldRender = false, { skipCloud = false } = {}) {
   const currentLogicalToday = getLogicalTodayStr();
 
   if (!state.lastDailyResetDate) {
     state.lastDailyResetDate = currentLogicalToday;
-    saveState();
-    return;
+    saveState(skipCloud);
+    return false;
   }
 
   if (state.lastDailyResetDate !== currentLogicalToday) {
@@ -646,7 +646,7 @@ function checkAndPerformDailyReset(shouldRender = false) {
     calYear = logicalObj.getFullYear();
     calMonth = logicalObj.getMonth();
 
-    saveState();
+    saveState(skipCloud);
     if (shouldRender) {
       renderAll();
       const { frozenDates, availableFreezes } = computeStreakAndFreezes();
@@ -663,7 +663,9 @@ function checkAndPerformDailyReset(shouldRender = false) {
         showToast("New day (3:00 AM reset) — all activities & daily tasks reset!");
       }
     }
+    return true;
   }
+  return false;
 }
 
 /**
@@ -681,25 +683,53 @@ function checkAndPerformDailyReset(shouldRender = false) {
  * - While logical today is still in progress (not yet completed), it does not
  *   consume a freeze or break the streak.
  */
+function matchesRepeatRule(rule, dateObj) {
+  const r = rule || {};
+  if (r.freq === "monthly") {
+    const daysInMonth = new Date(dateObj.getFullYear(), dateObj.getMonth() + 1, 0).getDate();
+    const targetDay = Math.min(Math.max(1, Number(r.monthDay) || 1), daysInMonth);
+    return dateObj.getDate() === targetDay;
+  }
+  const weekday = (dateObj.getDay() + 6) % 7; // 0=Mon .. 6=Sun
+  const weekdays = Array.isArray(r.weekdays) ? r.weekdays : [];
+  return weekdays.includes(weekday);
+}
+
+function isSameRepeatRule(ruleA, ruleB) {
+  const a = ruleA || {};
+  const b = ruleB || {};
+  const freqA = a.freq === "monthly" ? "monthly" : "weekly";
+  const freqB = b.freq === "monthly" ? "monthly" : "weekly";
+  if (freqA !== freqB) return false;
+  if (freqA === "monthly") {
+    return (Number(a.monthDay) || 1) === (Number(b.monthDay) || 1);
+  }
+  const daysA = Array.isArray(a.weekdays) ? [...new Set(a.weekdays.map(Number))].sort((x, y) => x - y) : [];
+  const daysB = Array.isArray(b.weekdays) ? [...new Set(b.weekdays.map(Number))].sort((x, y) => x - y) : [];
+  if (daysA.length !== daysB.length) return false;
+  return daysA.every((day, idx) => day === daysB[idx]);
+}
+
 function isTaskDueOnDate(task, dateStr) {
   if (!task) return false;
   if (task.type === "once") {
     return task.dueDate === dateStr;
   }
   if (task.type === "repeat") {
-    if (task.createdAt && dateStr < task.createdAt) {
+    const effectiveStart = task.ruleEffectiveFrom || task.createdAt;
+    const d = parseLocalDateStr(dateStr);
+    if (effectiveStart && dateStr < effectiveStart) {
+      if (Array.isArray(task.ruleHistory) && task.ruleHistory.length > 0) {
+        const entry = task.ruleHistory.find(
+          (h) => h && h.from && h.until && dateStr >= h.from && dateStr <= h.until
+        );
+        if (entry) {
+          return matchesRepeatRule(entry.rule, d);
+        }
+      }
       return false;
     }
-    const d = parseLocalDateStr(dateStr);
-    const rule = task.repeatRule || {};
-    if (rule.freq === "monthly") {
-      const daysInMonth = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
-      const targetDay = Math.min(Math.max(1, Number(rule.monthDay) || 1), daysInMonth);
-      return d.getDate() === targetDay;
-    }
-    const weekday = (d.getDay() + 6) % 7; // 0=Mon .. 6=Sun
-    const weekdays = Array.isArray(rule.weekdays) ? rule.weekdays : [];
-    return weekdays.includes(weekday);
+    return matchesRepeatRule(task.repeatRule, d);
   }
   return false;
 }
@@ -4701,6 +4731,21 @@ function renderStatsAndInsights() {
     travelMenuStatus.classList.toggle("is-active", travelActiveToday);
   }
 
+  const travelBannerEl = document.getElementById("travel-mode-banner");
+  const travelBannerCopyEl = document.getElementById("travel-mode-banner-copy");
+  const travelBannerEndBtn = document.getElementById("btn-travel-banner-end");
+  if (travelBannerEl) {
+    travelBannerEl.classList.toggle("hidden", !travelActiveToday);
+  }
+  if (travelBannerCopyEl) {
+    travelBannerCopyEl.textContent = state.travelMode
+      ? "Travel Mode is active — your streak is paused and protected."
+      : "Travel Mode ends tomorrow — today stays protected and your streak resumes tomorrow.";
+  }
+  if (travelBannerEndBtn) {
+    travelBannerEndBtn.textContent = state.travelMode ? "End Travel Mode" : "Manage";
+  }
+
   const freezeCountEl = document.getElementById("stat-freeze-count");
   const freezeSubEl = document.getElementById("stat-freeze-sub");
   if (freezeCountEl) {
@@ -6400,15 +6445,39 @@ function initEvents() {
     if (editingScheduledTaskId) {
       const existing = state.scheduledTasks.find((t) => t.id === editingScheduledTaskId);
       if (existing) {
+        const prevType = existing.type;
+        const prevRule = existing.repeatRule ? JSON.parse(JSON.stringify(existing.repeatRule)) : null;
         existing.title = title;
         existing.type = type;
         if (type === "once") {
           existing.dueDate = dueDate;
           delete existing.repeatRule;
+          delete existing.ruleEffectiveFrom;
+          delete existing.ruleHistory;
         } else {
-          existing.repeatRule = repeatRule;
           delete existing.dueDate;
-          if (!existing.createdAt) existing.createdAt = todayStr;
+          if (prevType !== "repeat") {
+            existing.createdAt = existing.createdAt || todayStr;
+            existing.ruleEffectiveFrom = todayStr;
+            delete existing.ruleHistory;
+          } else if (!isSameRepeatRule(prevRule, repeatRule)) {
+            const prevStart = existing.ruleEffectiveFrom || existing.createdAt;
+            if (prevStart && prevStart < todayStr && prevRule) {
+              if (!Array.isArray(existing.ruleHistory)) {
+                existing.ruleHistory = [];
+              }
+              existing.ruleHistory.push({
+                from: prevStart,
+                until: getAdjacentDateStr(todayStr, -1),
+                rule: prevRule
+              });
+            }
+            existing.createdAt = existing.createdAt || todayStr;
+            existing.ruleEffectiveFrom = todayStr;
+          } else if (!existing.createdAt) {
+            existing.createdAt = todayStr;
+          }
+          existing.repeatRule = repeatRule;
         }
       }
       showToast(`Updated task "${title}"`);
@@ -6686,6 +6755,15 @@ function initEvents() {
     });
   }
 
+  const travelBannerEndBtn = document.getElementById("btn-travel-banner-end");
+  if (travelBannerEndBtn) {
+    travelBannerEndBtn.addEventListener("click", () => {
+      if (isTravelActiveToday()) {
+        openTravelEndModal();
+      }
+    });
+  }
+
   if (travelEndCancelBtn) {
     travelEndCancelBtn.addEventListener("click", closeTravelEndModal);
   }
@@ -6940,7 +7018,7 @@ function initEvents() {
       () => {
         localStorage.removeItem(getStorageKeyForScope());
         state = createDefaultState();
-        state.resetAt = Date.now();
+        state.resetAt = getActiveStorageScope() === "guest" ? 0 : Date.now();
         const logicalToday = getLogicalTodayDate();
         calYear = logicalToday.getFullYear();
         calMonth = logicalToday.getMonth();
@@ -6971,13 +7049,19 @@ function initEvents() {
   }
 
   // Watch for 3:00 AM daily rollover while tab is open or refocused
-  window.addEventListener("focus", () => checkAndPerformDailyReset(true));
+  const runAutomaticDailyRollover = () => {
+    const didReset = checkAndPerformDailyReset(true, { skipCloud: true });
+    if (didReset && document.visibilityState === "visible") {
+      window.DecideForMeCloud?.refreshFromCloud?.({ force: true });
+    }
+  };
+  window.addEventListener("focus", runAutomaticDailyRollover);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {
-      checkAndPerformDailyReset(true);
+      runAutomaticDailyRollover();
     }
   });
-  setInterval(() => checkAndPerformDailyReset(true), 30000);
+  setInterval(runAutomaticDailyRollover, 30000);
 }
 
 // PWA Service Worker & Install App Prompt
@@ -7299,7 +7383,7 @@ window.DecideForMeApp = {
     };
     state = normalizeLoadedState(mergedNext);
     state.lists.forEach(syncListColorReferences);
-    checkAndPerformDailyReset(false);
+    checkAndPerformDailyReset(false, { skipCloud: true });
     saveState(true);
     renderAll();
   },
@@ -7322,7 +7406,7 @@ window.DecideForMeApp = {
       state = createDefaultState();
     }
     state.lists.forEach(syncListColorReferences);
-    checkAndPerformDailyReset(false);
+    checkAndPerformDailyReset(false, { skipCloud: true });
     saveState(true);
     const logicalToday = getLogicalTodayDate();
     calYear = logicalToday.getFullYear();
@@ -7349,7 +7433,7 @@ window.DecideForMeApp = {
 
 // Initialize App
 document.addEventListener("DOMContentLoaded", () => {
-  checkAndPerformDailyReset(false);
+  checkAndPerformDailyReset(false, { skipCloud: true });
   initEvents();
   initPwa();
   renderAll();

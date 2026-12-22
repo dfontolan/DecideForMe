@@ -2,7 +2,7 @@
  * DecideForMe — Offline-First Service Worker
  */
 
-const CACHE_NAME = "decide-for-me-pwa-v95";
+const CACHE_NAME = "decide-for-me-pwa-v98";
 const FIREBASE_SDK_CACHE = "decide-for-me-firebase-sdk-v1";
 const PRECACHE_ASSETS = [
   "./",

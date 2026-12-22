@@ -705,16 +705,30 @@ function mergeLists(cloudLists = [], localLists = [], deletedIds = {}) {
   return Array.from(byId.values());
 }
 
-function mergeLocalAndCloudState(localState, cloudState, preferLocal = false) {
+function mergeLocalAndCloudState(
+  localState,
+  cloudState,
+  preferLocal = false,
+  { allowLocalResetOverride = true } = {}
+) {
   const cleanCloud = cloudState ? sanitizeCloudState(cloudState) : null;
   const cleanLocal = localState ? sanitizeCloudState(localState) : null;
   if (!cleanCloud) return cleanLocal;
-  if (!cleanLocal || (!preferLocal && isUntouchedDefaultState(cleanLocal))) return cleanCloud;
+  const localForDefaultCheck = allowLocalResetOverride
+    ? cleanLocal
+    : cleanLocal
+      ? { ...cleanLocal, resetAt: 0 }
+      : null;
+  if (!cleanLocal || (!preferLocal && isUntouchedDefaultState(localForDefaultCheck))) {
+    return cleanCloud;
+  }
 
   const cloudResetAt = typeof cleanCloud.resetAt === "number" ? cleanCloud.resetAt : 0;
   const localResetAt = typeof cleanLocal.resetAt === "number" ? cleanLocal.resetAt : 0;
-  if (cloudResetAt > localResetAt) return cleanCloud;
-  if (localResetAt > cloudResetAt) return cleanLocal;
+  if (allowLocalResetOverride) {
+    if (cloudResetAt > localResetAt) return cleanCloud;
+    if (localResetAt > cloudResetAt) return cleanLocal;
+  }
 
   const deletedIds = mergeDeletedIds(cleanCloud.deletedIds, cleanLocal.deletedIds);
   const primary = preferLocal ? cleanLocal : cleanCloud;
@@ -922,7 +936,9 @@ async function reconcileInitialSnapshot(user, snapshot, preSignInState) {
 
   const cleanCloud = sanitizeCloudState(cloudState);
   const cleanLocal = localLatest ? sanitizeCloudState(localLatest) : null;
-  const merged = mergeLocalAndCloudState(cleanLocal, cleanCloud, hasPendingLocal);
+  const merged = mergeLocalAndCloudState(cleanLocal, cleanCloud, hasPendingLocal, {
+    allowLocalResetOverride: !preSignInState
+  });
   const mergedJson = JSON.stringify(merged);
   const cloudJson = JSON.stringify(cleanCloud);
   const localJson = cleanLocal ? JSON.stringify(cleanLocal) : "";
@@ -981,7 +997,7 @@ async function attachUserSync(user) {
   }
 }
 
-async function refreshUserFromCloudOnFocus() {
+async function refreshUserFromCloudOnFocus({ force = false } = {}) {
   const user = currentUser;
   if (!user || user.isAnonymous) return;
   if (activeFlushPromise !== null) return;
@@ -990,7 +1006,7 @@ async function refreshUserFromCloudOnFocus() {
     flushSave();
     return;
   }
-  if (Date.now() - lastUserSyncAt < USER_SYNC_COOLDOWN_MS) return;
+  if (!force && Date.now() - lastUserSyncAt < USER_SYNC_COOLDOWN_MS) return;
   if (activeUserRefreshPromise) return activeUserRefreshPromise;
 
   const myGen = attachGeneration;
@@ -1031,14 +1047,22 @@ async function refreshUserFromCloudOnFocus() {
   return activeUserRefreshPromise;
 }
 
+function capturePreSignInGuestState() {
+  const expectedOwner = getExpectedAuthOwner();
+  const isTrueGuest = !expectedOwner || expectedOwner.accountType === "guest";
+  const localSnapshot = (!currentUser || currentUser.isAnonymous) && isTrueGuest
+    ? window.DecideForMeApp?.getState()
+    : null;
+  if (!localSnapshot) return null;
+  const sanitized = sanitizeForFirestore(localSnapshot);
+  sanitized.resetAt = 0;
+  if (isUntouchedDefaultState(sanitized)) return null;
+  return sanitized;
+}
+
 async function signInWithGoogle() {
   try {
-    const expectedOwner = getExpectedAuthOwner();
-    const isTrueGuest = !expectedOwner || expectedOwner.accountType === "guest";
-    const localSnapshot = (!currentUser || currentUser.isAnonymous) && isTrueGuest
-      ? window.DecideForMeApp?.getState()
-      : null;
-    pendingPreSignInLocalState = localSnapshot ? sanitizeForFirestore(localSnapshot) : null;
+    pendingPreSignInLocalState = capturePreSignInGuestState();
 
     await signInWithPopup(auth, googleProvider);
     trackEvent("login", { method: "google" });
@@ -1067,12 +1091,7 @@ async function signInWithUsername(rawUsername, password, isSignUp) {
     );
   }
 
-  const expectedOwner = getExpectedAuthOwner();
-  const isTrueGuest = !expectedOwner || expectedOwner.accountType === "guest";
-  const localSnapshot = (!currentUser || currentUser.isAnonymous) && isTrueGuest
-    ? window.DecideForMeApp?.getState()
-    : null;
-  pendingPreSignInLocalState = localSnapshot ? sanitizeForFirestore(localSnapshot) : null;
+  pendingPreSignInLocalState = capturePreSignInGuestState();
 
   try {
     if (isSignUp) {
@@ -1228,35 +1247,42 @@ async function deleteAccount() {
   const user = auth.currentUser;
   if (!user || user.isAnonymous) return;
 
-  if (saveTimer) {
-    clearTimeout(saveTimer);
-    saveTimer = null;
-  }
-  pendingState = null;
-  if (activeFlushPromise) {
-    await activeFlushPromise.catch(() => {});
-  }
+  let deletionStarted = false;
 
   try {
-    const lastSignInMs = Date.parse(user.metadata?.lastSignInTime || "") || 0;
-    const isRecentLogin = lastSignInMs > 0 && Date.now() - lastSignInMs < 2 * 60 * 1000;
+    const tokenResult = await user.getIdTokenResult(true);
+    const issuedAtMs = Date.parse(tokenResult?.issuedAtTime || "");
+    const authTimeMs = Date.parse(tokenResult?.authTime || "");
+    const serverAuthAgeMs = issuedAtMs - authTimeMs;
+    const isRecentLogin =
+      Number.isFinite(serverAuthAgeMs) &&
+      serverAuthAgeMs >= 0 &&
+      serverAuthAgeMs < 2 * 60 * 1000;
+
     if (!isRecentLogin) {
       const verified = await reauthenticateForDeletion(user);
       if (!verified) {
         notifyToast("Account deletion cancelled.");
         return;
       }
+      await user.getIdToken(true);
     }
 
+    if (saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+    }
+    pendingState = null;
+    if (activeFlushPromise) {
+      await activeFlushPromise.catch(() => {});
+    }
+
+    deletionStarted = true;
     isExplicitSignOut = true;
     clearExpectedAuthOwner();
 
-    try {
-      await cleanupSocialAccountData(user.uid);
-      await deleteDoc(doc(db, "users", user.uid));
-    } catch (docErr) {
-      console.warn("Could not delete Firestore doc before auth deletion:", docErr);
-    }
+    await cleanupSocialAccountData(user.uid);
+    await deleteDoc(doc(db, "users", user.uid));
 
     try {
       await deleteUser(user);
@@ -1271,7 +1297,7 @@ async function deleteAccount() {
           return;
         }
         await cleanupSocialAccountData(user.uid);
-        await deleteDoc(doc(db, "users", user.uid)).catch(() => {});
+        await deleteDoc(doc(db, "users", user.uid));
         await deleteUser(user);
       } else {
         throw authErr;
@@ -1282,17 +1308,24 @@ async function deleteAccount() {
     window.DecideForMeApp?.resetToDefaultState();
     notifyToast("Your account and cloud data have been permanently deleted.");
   } catch (err) {
-    isExplicitSignOut = false;
-    if (auth.currentUser) {
-      setExpectedAuthOwner(auth.currentUser);
+    if (deletionStarted) {
+      isExplicitSignOut = false;
+      if (auth.currentUser) {
+        setExpectedAuthOwner(auth.currentUser);
+      }
     }
     if (err.code === "auth/popup-closed-by-user" || err.code === "auth/cancelled-popup-request") {
       notifyToast("Account deletion cancelled.");
+      if (deletionStarted && auth.currentUser) {
+        await attachUserSync(auth.currentUser);
+      }
       return;
     }
     console.error("Delete account error:", err);
     notifyToast("Could not delete account. Please try again.");
-    await attachUserSync(user);
+    if (deletionStarted && auth.currentUser) {
+      await attachUserSync(auth.currentUser);
+    }
   }
 }
 
@@ -1374,6 +1407,9 @@ document.addEventListener("visibilitychange", () => {
     refreshUserFromCloudOnFocus();
   }
 });
+window.addEventListener("focus", () => {
+  refreshUserFromCloudOnFocus();
+});
 window.addEventListener("online", () => {
   if (!currentUser) return;
   if (pendingState) {
@@ -1389,6 +1425,7 @@ window.addEventListener("beforeunload", () => {
 window.DecideForMeCloud = {
   scheduleSave,
   flushSave,
+  refreshFromCloud: refreshUserFromCloudOnFocus,
   trackEvent,
   signInWithGoogle,
   signInWithUsername,

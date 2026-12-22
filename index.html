@@ -189,6 +189,17 @@
       </div>
     </header>
 
+    <!-- Active Travel Mode Banner -->
+    <div class="travel-mode-banner hidden" id="travel-mode-banner" role="status" aria-live="polite">
+      <div class="travel-mode-banner-text">
+        <span class="travel-mode-banner-icon" aria-hidden="true">✈️</span>
+        <span id="travel-mode-banner-copy">Travel Mode is active — your streak is paused and protected.</span>
+      </div>
+      <div class="travel-mode-banner-actions">
+        <button type="button" class="btn btn-secondary btn-xs" id="btn-travel-banner-end">End Travel Mode</button>
+      </div>
+    </div>
+
     <!-- Full-Width Hero Decision Banner -->
     <section class="hero-decision-section" aria-label="Activity Decision Hero">
       <div class="card decision-card" id="decision-card">
@@ -767,7 +778,7 @@
         <div>
           <div class="about-title-row">
             <h3 id="modal-about-title">DecideForMe</h3>
-            <span class="badge about-version-badge">v1.4.0.95</span>
+            <span class="badge about-version-badge">v1.4.0.98</span>
           </div>
           <p class="text-muted small">Activity Picker, Task Tracker &amp; Habit Logger</p>
         </div>
@@ -780,7 +791,7 @@
       <dl class="about-meta-list">
         <div class="about-meta-row">
           <dt>Version</dt>
-          <dd>1.4.0.95</dd>
+          <dd>1.4.0.98</dd>
         </div>
         <div class="about-meta-row">
           <dt>Author</dt>
