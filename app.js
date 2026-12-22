@@ -2,8 +2,68 @@
  * DecideForMe — Local-First Activity Picker & Habit Logger
  */
 
-const STORAGE_KEY_PREFIX = "decideForMe_state_v1";
-const ACTIVE_SCOPE_KEY = "decideForMe_activeScope_v1";
+import {
+  STORAGE_KEY_PREFIX,
+  ACTIVE_SCOPE_KEY,
+  SW_CACHE_PREFIX,
+  WEIGHT_STEPS,
+  STREAK_FREEZE_INTERVAL,
+  MAX_STREAK_FREEZES,
+  PROCRASTINATION_LIST_ID,
+  PROCRASTINATION_LIST_COLOR,
+  ICON_EDIT_SVG,
+  ICON_TRASH_SVG,
+  PALETTE,
+  SHORT_MONTH_NAMES,
+  normalizeWeight,
+  normalizeTheme,
+  uid,
+  sanitizeHexColor,
+  escapeHtml
+} from "./defaults.js";
+import {
+  toLocalDateStr,
+  getLogicalTodayDate,
+  getLogicalTodayStr,
+  parseLocalDateStr,
+  getAdjacentDateStr,
+  enumerateDateRange,
+  createDefaultState,
+  findDailyTaskForActivity as findDailyTaskForActivityInState,
+  findActivityForDailyTask as findActivityForDailyTaskInState,
+  normalizeLoadedState,
+  isSameRepeatRule,
+  isTaskDueOnDate,
+  isScheduledTaskDoneOnDate,
+  getScheduledTaskTargetDate,
+  isScheduledTaskOverdue,
+  areAllScheduledTasksDoneForDate as areAllScheduledTasksDoneForDateInState,
+  formatScheduledTaskMeta,
+  isTravelDate as isTravelDateInState,
+  isTravelActiveToday as isTravelActiveTodayInState,
+  getStarStatusForDate as getStarStatusForDateInState,
+  computeStreakAndFreezes as computeStreakAndFreezesPure,
+  getTodayStarProgress as getTodayStarProgressInState,
+  getNextProcrastinationTarget,
+  pickWeightedItem,
+  getRollDelaysMs,
+  buildRollTickSequence,
+  reorderArrayById
+} from "./logic.js";
+import {
+  randomizeThemeHeroPrompt,
+  getThemeQuip as getThemeQuipForTheme,
+  applyTheme as applyThemeDom
+} from "./themes.js";
+import {
+  prefersReducedMotion,
+  triggerWinnerAura,
+  spawnConfettiBurst as spawnConfettiBurstFx,
+  triggerBigProcrastinationCelebration,
+  triggerLotteryJackpotCelebration as triggerLotteryJackpotCelebrationFx,
+  animateStatBumps as animateStatBumpsFx
+} from "./effects.js";
+import { createCalendarController } from "./calendar.js";
 
 function normalizeStorageScope(scope) {
   return typeof scope === "string" && scope.startsWith("uid_") && scope.length > 4
@@ -24,178 +84,6 @@ function getStorageKeyForScope(scope = getActiveStorageScope()) {
   return normalized === "guest"
     ? `${STORAGE_KEY_PREFIX}_guest`
     : `${STORAGE_KEY_PREFIX}_${normalized}`;
-}
-const WEIGHT_STEPS = [1, 2, 4];
-const DAILY_RESET_HOUR = 3; // 3:00 AM local time daily reset
-const ROLL_DURATION_MS = 3000; // Total roll animation duration in milliseconds (change this single number to speed up or slow down)
-const STREAK_FREEZE_INTERVAL = 3; // Consecutive active streak days required to earn +1 Streak Freeze
-const MAX_STREAK_FREEZES = 3; // Maximum Streak Freezes a user can hold at once
-const PROCRASTINATION_LIST_ID = "__procrastination__";
-const PROCRASTINATION_LIST_COLOR = "#f97316";
-
-const ICON_EDIT_SVG = `<svg class="icon-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>`;
-const ICON_TRASH_SVG = `<svg class="icon-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>`;
-
-const PALETTE = [
-  "#ef4444", // Red
-  "#f97316", // Orange
-  "#f59e0b", // Amber
-  "#eab308", // Yellow
-  "#84cc16", // Lime
-  "#10b981", // Emerald
-  "#14b8a6", // Teal
-  "#06b6d4", // Cyan
-  "#3b82f6", // Blue
-  "#6366f1", // Indigo
-  "#8b5cf6", // Violet
-  "#ec4899"  // Pink
-];
-
-const MONTH_NAMES = [
-  "January", "February", "March", "April", "May", "June",
-  "July", "August", "September", "October", "November", "December"
-];
-const SHORT_MONTH_NAMES = [
-  "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
-];
-const WEEKDAY_NAMES = [
-  "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"
-];
-
-// Helper: Normalize any weight to valid 1, 2, or 4
-function normalizeWeight(w) {
-  const num = Number(w) || 1;
-  if (num >= 4) return 4;
-  if (num >= 2) return 2;
-  return 1;
-}
-
-// Helper: Format exact Date object as YYYY-MM-DD
-function toLocalDateStr(dateObj = new Date()) {
-  const year = dateObj.getFullYear();
-  const month = String(dateObj.getMonth() + 1).padStart(2, "0");
-  const day = String(dateObj.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-/**
- * Helper: Logical "Today" string using a 3:00 AM daily rollover boundary.
- * E.g. at 1:30 AM on Nov 18, logical today is still Nov 17 until 3:00 AM.
- */
-function getLogicalTodayDate(nowObj = new Date()) {
-  const shifted = new Date(nowObj.getTime() - DAILY_RESET_HOUR * 60 * 60 * 1000);
-  return new Date(shifted.getFullYear(), shifted.getMonth(), shifted.getDate());
-}
-
-function getLogicalTodayStr(nowObj = new Date()) {
-  return toLocalDateStr(getLogicalTodayDate(nowObj));
-}
-
-function parseLocalDateStr(dateStr) {
-  if (typeof dateStr !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
-    return getLogicalTodayDate();
-  }
-  const [y, m, d] = dateStr.split("-").map(Number);
-  return new Date(y, m - 1, d);
-}
-
-function uid(prefix = "id") {
-  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-}
-
-function createDefaultDailyTasks() {
-  return [
-    { id: "daily_1", title: "Make bed", doneToday: false },
-    { id: "daily_2", title: "Drink 2L water", doneToday: false },
-    { id: "daily_3", title: "Take vitamins", doneToday: false }
-  ];
-}
-
-const TEMPLATE_VERSION = 5;
-
-function createDefaultLists() {
-  return [
-    {
-      id: "list_chill",
-      name: "Low Energy / Chill",
-      color: "#3b82f6",
-      items: [
-        { id: "item_ch_1", title: "Light 10-min stretch", checked: true, weight: 1 },
-        { id: "item_ch_2", title: "Make tea & look outside", checked: true, weight: 1 },
-        { id: "item_ch_3", title: "Guided breathing or 10-min meditation", checked: true, weight: 1 }
-      ]
-    },
-    {
-      id: "list_30m",
-      name: "30 Min Tasks",
-      color: "#f59e0b",
-      items: [
-        { id: "item_30_1", title: "Read a book", checked: true, weight: 1 },
-        { id: "item_30_2", title: "Exercise at home", checked: true, weight: 1 },
-        { id: "item_30_3", title: "Mobility & full-body stretching", checked: true, weight: 1 },
-        { id: "item_30_4", title: "Outdoor walk", checked: true, weight: 1 },
-        { id: "item_30_5", title: "Tidy space & quick reset", checked: true, weight: 1 }
-      ]
-    },
-    {
-      id: "list_60m",
-      name: "60+ Min Tasks",
-      color: "#ef4444",
-      items: [
-        { id: "item_60_1", title: "Go to the gym", checked: true, weight: 1 },
-        { id: "item_60_2", title: "Full home workout", checked: true, weight: 1 },
-        { id: "item_60_3", title: "Cook a proper meal from scratch", checked: true, weight: 1 },
-        { id: "item_60_4", title: "Long walk or run", checked: true, weight: 1 }
-      ]
-    }
-  ];
-}
-
-// Default starter state
-function createDefaultState() {
-  return {
-    templateVersion: TEMPLATE_VERSION,
-    theme: "dark",
-    calendarView: "month", // "month" | "week"
-    activeListId: "list_30m",
-    heroListIds: ["list_30m"],
-    activeDecision: null,
-    lastDailyResetDate: getLogicalTodayStr(),
-    rerollsByDate: {}, // { "YYYY-MM-DD": number }
-    dailyTasks: createDefaultDailyTasks(),
-    scheduledTasks: [], // One-time & repeating To-Do / Schedule tasks
-    procrastinationTasks: [], // One-time procrastination tasks (vanish next day after completion)
-    dailyStarsByDate: {}, // { "YYYY-MM-DD": true }
-    dailyNotesByDate: {}, // { "YYYY-MM-DD": string }
-    travelMode: false, // Ongoing Travel Mode toggle (extends to each new day at 3:00 AM)
-    travelDatesByDate: {}, // { "YYYY-MM-DD": true }
-    collapsedCards: {
-      activityLists: false,
-      dailyTasks: false,
-      scheduledTasks: false,
-      procrastination: false,
-      insights: true
-    },
-    lists: createDefaultLists(),
-    logs: [],
-    deletedIds: {},
-    resetAt: 0
-  };
-}
-
-const TOMBSTONE_TTL_MS = 60 * 24 * 60 * 60 * 1000;
-
-function pruneDeletedIds(deletedIds) {
-  if (!deletedIds || typeof deletedIds !== "object") return {};
-  const cutoff = Date.now() - TOMBSTONE_TTL_MS;
-  const pruned = {};
-  Object.entries(deletedIds).forEach(([id, ts]) => {
-    if (typeof ts === "number" && ts >= cutoff) {
-      pruned[id] = ts;
-    }
-  });
-  return pruned;
 }
 
 function recordDeletedIds(...ids) {
@@ -223,9 +111,7 @@ let isRolling = false;
 let rollTimerId = null;
 let completingDecisionSnapshot = null;
 let completingDecisionTimers = [];
-let winnerAuraTimer = null;
 let draggedListId = null;
-let quickLogFilterListId = "ALL";
 let pendingConfirmAction = null;
 let pendingInputAction = null;
 let isEditingActivities = false;
@@ -233,12 +119,10 @@ let isEditingDailyTasks = false;
 let isEditingScheduledTasks = false;
 let isEditingProcrastination = false;
 let inlineSubtaskTaskId = null;
-let openCalendarPopoverDate = null;
 let scheduledViewMode = "today"; // "today" | "upcoming"
 let editingScheduledTaskId = null;
 let stateVersion = 0;
 let streakCache = { key: "", result: null };
-let lastAppliedTheme = null;
 
 function invalidateStreakCache() {
   stateVersion++;
@@ -252,50 +136,12 @@ let calYear = initialLogicalToday.getFullYear();
 let calMonth = initialLogicalToday.getMonth(); // 0-indexed
 let selectedDateStr = getLogicalTodayStr();
 
-const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
-
-function sanitizeHexColor(color, fallback = PALETTE[0]) {
-  if (typeof color === "string" && HEX_COLOR_RE.test(color.trim())) {
-    return color.trim();
-  }
-  return typeof fallback === "string" && HEX_COLOR_RE.test(fallback.trim())
-    ? fallback.trim()
-    : PALETTE[0];
-}
-
-function normalizeLists(lists) {
-  lists.forEach((list, idx) => {
-    list.color = sanitizeHexColor(list.color, PALETTE[idx % PALETTE.length]);
-    if (Array.isArray(list.items)) {
-      list.items.forEach((item) => {
-        item.weight = normalizeWeight(item.weight);
-        delete item.color;
-      });
-    } else {
-      list.items = [];
-    }
-  });
-}
-
 function findDailyTaskForActivity(item, targetState = state) {
-  if (!item || !targetState || !Array.isArray(targetState.dailyTasks)) return null;
-  if (item.dailyTaskId) {
-    const byId = targetState.dailyTasks.find((t) => t.id === item.dailyTaskId);
-    if (byId) return byId;
-  }
-  return targetState.dailyTasks.find((t) => t.linkedActivityId === item.id) || null;
+  return findDailyTaskForActivityInState(item, targetState);
 }
 
 function findActivityForDailyTask(task, targetState = state) {
-  if (!task || !targetState || !Array.isArray(targetState.lists)) return null;
-  for (const list of targetState.lists) {
-    if (!Array.isArray(list.items)) continue;
-    const match = list.items.find(
-      (i) => (task.linkedActivityId && i.id === task.linkedActivityId) || i.dailyTaskId === task.id
-    );
-    if (match) return match;
-  }
-  return null;
+  return findActivityForDailyTaskInState(task, targetState);
 }
 
 function syncActivityDailyLink(item, shouldBeDaily) {
@@ -338,135 +184,6 @@ function unlinkDailyTaskFromActivities(taskId) {
       }
     });
   });
-}
-
-function reconcileActivityDailyLinks(targetState) {
-  if (!targetState || !Array.isArray(targetState.lists) || !Array.isArray(targetState.dailyTasks)) return;
-  const dailyIds = new Set(targetState.dailyTasks.map((t) => t.id));
-  const activityIds = new Set();
-  targetState.lists.forEach((list) => {
-    if (!Array.isArray(list.items)) return;
-    list.items.forEach((item) => {
-      if (item && item.id) activityIds.add(item.id);
-      if (item && item.dailyTaskId && !dailyIds.has(item.dailyTaskId)) {
-        delete item.dailyTaskId;
-      }
-    });
-  });
-  targetState.dailyTasks.forEach((task) => {
-    if (task && task.linkedActivityId && !activityIds.has(task.linkedActivityId)) {
-      delete task.linkedActivityId;
-    }
-  });
-}
-
-function normalizeLoadedState(parsed) {
-  if (!parsed || !Array.isArray(parsed.lists) || parsed.lists.length === 0) {
-    return createDefaultState();
-  }
-  parsed.logs = Array.isArray(parsed.logs)
-    ? parsed.logs.map((log) => (log && typeof log === "object" ? { ...log, color: sanitizeHexColor(log.color) } : log)).filter(Boolean)
-    : [];
-  parsed.theme = normalizeTheme(parsed.theme);
-  parsed.calendarView = parsed.calendarView === "week" ? "week" : "month";
-  parsed.rerollsByDate =
-    parsed.rerollsByDate && typeof parsed.rerollsByDate === "object"
-      ? parsed.rerollsByDate
-      : {};
-  parsed.dailyTasks = Array.isArray(parsed.dailyTasks)
-    ? parsed.dailyTasks
-    : createDefaultDailyTasks();
-  parsed.scheduledTasks = Array.isArray(parsed.scheduledTasks)
-    ? parsed.scheduledTasks
-    : [];
-  parsed.procrastinationTasks = Array.isArray(parsed.procrastinationTasks)
-    ? parsed.procrastinationTasks
-    : [];
-  parsed.dailyStarsByDate =
-    parsed.dailyStarsByDate && typeof parsed.dailyStarsByDate === "object"
-      ? parsed.dailyStarsByDate
-      : {};
-  parsed.dailyNotesByDate =
-    parsed.dailyNotesByDate && typeof parsed.dailyNotesByDate === "object"
-      ? parsed.dailyNotesByDate
-      : {};
-  parsed.travelMode = Boolean(parsed.travelMode);
-  parsed.travelDatesByDate =
-    parsed.travelDatesByDate && typeof parsed.travelDatesByDate === "object"
-      ? parsed.travelDatesByDate
-      : {};
-  parsed.collapsedCards = {
-    activityLists: Boolean(parsed.collapsedCards && parsed.collapsedCards.activityLists),
-    dailyTasks: Boolean(parsed.collapsedCards && parsed.collapsedCards.dailyTasks),
-    scheduledTasks: Boolean(parsed.collapsedCards && parsed.collapsedCards.scheduledTasks),
-    procrastination: Boolean(parsed.collapsedCards && parsed.collapsedCards.procrastination),
-    insights:
-      parsed.collapsedCards && "insights" in parsed.collapsedCards
-        ? Boolean(parsed.collapsedCards.insights)
-        : true
-  };
-
-  if (parsed.templateVersion !== TEMPLATE_VERSION) {
-    if (!Array.isArray(parsed.lists) || parsed.lists.length === 0) {
-      parsed.lists = createDefaultLists();
-    }
-    parsed.templateVersion = TEMPLATE_VERSION;
-  }
-
-  parsed.deletedIds = pruneDeletedIds(parsed.deletedIds);
-  parsed.resetAt = typeof parsed.resetAt === "number" ? parsed.resetAt : 0;
-
-  if (Object.keys(parsed.deletedIds).length > 0) {
-    const isDeleted = (id) => Boolean(id && parsed.deletedIds[id]);
-    parsed.lists = parsed.lists.filter((l) => !isDeleted(l.id));
-    parsed.lists.forEach((l) => {
-      if (Array.isArray(l.items)) {
-        l.items = l.items.filter((i) => !isDeleted(i.id));
-      }
-    });
-    parsed.dailyTasks = parsed.dailyTasks.filter((t) => !isDeleted(t.id));
-    parsed.scheduledTasks = parsed.scheduledTasks.filter((t) => !isDeleted(t.id));
-    parsed.procrastinationTasks = parsed.procrastinationTasks.filter((t) => !isDeleted(t.id));
-    parsed.logs = parsed.logs.filter((l) => !isDeleted(l.id));
-    Object.keys(parsed.travelDatesByDate).forEach((dStr) => {
-      if (isDeleted(`travel_${dStr}`)) {
-        delete parsed.travelDatesByDate[dStr];
-      }
-    });
-    if (parsed.lists.length === 0) {
-      parsed.lists = createDefaultLists();
-    }
-  }
-
-  if (parsed.travelMode) {
-    const todayStr = getLogicalTodayStr();
-    parsed.travelDatesByDate[todayStr] = true;
-  }
-
-  normalizeLists(parsed.lists);
-  reconcileActivityDailyLinks(parsed);
-  if (!parsed.lists.some((l) => l.id === parsed.activeListId)) {
-    parsed.activeListId = parsed.lists[0].id;
-  }
-  if (!Array.isArray(parsed.heroListIds) || parsed.heroListIds.length === 0) {
-    if (parsed.heroListId === PROCRASTINATION_LIST_ID) {
-      parsed.heroListIds = [PROCRASTINATION_LIST_ID];
-    } else if (parsed.lists.some((l) => l.id === parsed.heroListId)) {
-      parsed.heroListIds = [parsed.heroListId];
-    } else {
-      parsed.heroListIds = [parsed.activeListId];
-    }
-  } else if (parsed.heroListIds.includes(PROCRASTINATION_LIST_ID)) {
-    parsed.heroListIds = [PROCRASTINATION_LIST_ID];
-  } else {
-    parsed.heroListIds = parsed.heroListIds.filter((id) =>
-      parsed.lists.some((l) => l.id === id)
-    );
-    if (parsed.heroListIds.length === 0) {
-      parsed.heroListIds = [parsed.activeListId];
-    }
-  }
-  return parsed;
 }
 
 function loadState() {
@@ -591,22 +308,6 @@ function checkAndPerformDailyReset(shouldRender = false, { skipCloud = false } =
       task.doneToday = false;
     });
 
-    // Clean up completed one-time scheduled tasks from prior days
-    const expiredScheduledIds = [];
-    state.scheduledTasks = (state.scheduledTasks || []).filter((task) => {
-      if (task.type !== "once") return true;
-      const completedKeys = task.completedDates
-        ? Object.keys(task.completedDates).filter((k) => task.completedDates[k])
-        : [];
-      if (completedKeys.length === 0) return true;
-      const keep = completedKeys.some((k) => k >= currentLogicalToday);
-      if (!keep && task.id) expiredScheduledIds.push(task.id);
-      return keep;
-    });
-    if (expiredScheduledIds.length > 0) {
-      recordDeletedIds(...expiredScheduledIds);
-    }
-
     // Completed procrastination tasks vanish on the next logical day
     const completedProcrastIds = (state.procrastinationTasks || [])
       .filter((t) => t.doneToday && t.id)
@@ -621,19 +322,11 @@ function checkAndPerformDailyReset(shouldRender = false, { skipCloud = false } =
       if (!state.travelDatesByDate || typeof state.travelDatesByDate !== "object") {
         state.travelDatesByDate = {};
       }
-      const startObj = parseLocalDateStr(state.lastDailyResetDate);
-      const endObj = parseLocalDateStr(currentLogicalToday);
-      if (startObj <= endObj) {
-        const cursor = new Date(startObj.getFullYear(), startObj.getMonth(), startObj.getDate());
-        let steps = 0;
-        while (cursor <= endObj && steps < 366) {
-          const dStr = toLocalDateStr(cursor);
-          state.travelDatesByDate[dStr] = true;
-          clearDeletedIds(`travel_${dStr}`);
-          cursor.setDate(cursor.getDate() + 1);
-          steps++;
-        }
-      }
+      const rangeDates = enumerateDateRange(state.lastDailyResetDate, currentLogicalToday, 366);
+      rangeDates.forEach((dStr) => {
+        state.travelDatesByDate[dStr] = true;
+        clearDeletedIds(`travel_${dStr}`);
+      });
       state.travelDatesByDate[currentLogicalToday] = true;
       clearDeletedIds(`travel_${currentLogicalToday}`);
     }
@@ -683,126 +376,20 @@ function checkAndPerformDailyReset(shouldRender = false, { skipCloud = false } =
  * - While logical today is still in progress (not yet completed), it does not
  *   consume a freeze or break the streak.
  */
-function matchesRepeatRule(rule, dateObj) {
-  const r = rule || {};
-  if (r.freq === "monthly") {
-    const daysInMonth = new Date(dateObj.getFullYear(), dateObj.getMonth() + 1, 0).getDate();
-    const targetDay = Math.min(Math.max(1, Number(r.monthDay) || 1), daysInMonth);
-    return dateObj.getDate() === targetDay;
-  }
-  const weekday = (dateObj.getDay() + 6) % 7; // 0=Mon .. 6=Sun
-  const weekdays = Array.isArray(r.weekdays) ? r.weekdays : [];
-  return weekdays.includes(weekday);
-}
-
-function isSameRepeatRule(ruleA, ruleB) {
-  const a = ruleA || {};
-  const b = ruleB || {};
-  const freqA = a.freq === "monthly" ? "monthly" : "weekly";
-  const freqB = b.freq === "monthly" ? "monthly" : "weekly";
-  if (freqA !== freqB) return false;
-  if (freqA === "monthly") {
-    return (Number(a.monthDay) || 1) === (Number(b.monthDay) || 1);
-  }
-  const daysA = Array.isArray(a.weekdays) ? [...new Set(a.weekdays.map(Number))].sort((x, y) => x - y) : [];
-  const daysB = Array.isArray(b.weekdays) ? [...new Set(b.weekdays.map(Number))].sort((x, y) => x - y) : [];
-  if (daysA.length !== daysB.length) return false;
-  return daysA.every((day, idx) => day === daysB[idx]);
-}
-
-function isTaskDueOnDate(task, dateStr) {
-  if (!task) return false;
-  if (task.type === "once") {
-    return task.dueDate === dateStr;
-  }
-  if (task.type === "repeat") {
-    const effectiveStart = task.ruleEffectiveFrom || task.createdAt;
-    const d = parseLocalDateStr(dateStr);
-    if (effectiveStart && dateStr < effectiveStart) {
-      if (Array.isArray(task.ruleHistory) && task.ruleHistory.length > 0) {
-        const entry = task.ruleHistory.find(
-          (h) => h && h.from && h.until && dateStr >= h.from && dateStr <= h.until
-        );
-        if (entry) {
-          return matchesRepeatRule(entry.rule, d);
-        }
-      }
-      return false;
-    }
-    return matchesRepeatRule(task.repeatRule, d);
-  }
-  return false;
-}
-
-function isScheduledTaskDoneOnDate(task, dateStr) {
-  return Boolean(task && task.completedDates && task.completedDates[dateStr]);
-}
-
-function shouldShowTaskOnCalendar(task, dateStr) {
-  if (!isTaskDueOnDate(task, dateStr)) return false;
-  if (task.type === "once" && task.createdAt && task.dueDate === task.createdAt) {
-    return false;
-  }
-  return true;
-}
-
-function isScheduledTaskDoneOnCalendarDate(task, dateStr) {
-  if (isScheduledTaskDoneOnDate(task, dateStr)) return true;
-  if (task && task.type === "once" && task.completedDates) {
-    return Object.values(task.completedDates).some(Boolean);
-  }
-  return false;
-}
-
-function getScheduledTaskTargetDate(task, todayStr) {
-  if (!task) return todayStr;
-  if (task.type === "once") {
-    return task.dueDate && task.dueDate > todayStr ? task.dueDate : todayStr;
-  }
-  if (isTaskDueOnDate(task, todayStr)) {
-    return todayStr;
-  }
-  const cursor = parseLocalDateStr(todayStr);
-  for (let i = 1; i <= 35; i++) {
-    cursor.setDate(cursor.getDate() + 1);
-    const dStr = toLocalDateStr(cursor);
-    if (isTaskDueOnDate(task, dStr)) return dStr;
-  }
-  return todayStr;
-}
-
-function isScheduledTaskOverdue(task, todayStr) {
-  return (
-    task &&
-    task.type === "once" &&
-    Boolean(task.dueDate) &&
-    task.dueDate < todayStr &&
-    !isScheduledTaskDoneOnDate(task, task.dueDate) &&
-    !isScheduledTaskDoneOnDate(task, todayStr)
-  );
-}
-
 function areAllScheduledTasksDoneForDate(dateStr) {
-  const tasks = Array.isArray(state.scheduledTasks) ? state.scheduledTasks : [];
-  const dueTasks = tasks.filter((t) => isTaskDueOnDate(t, dateStr));
-  return dueTasks.length === 0 || dueTasks.every((t) => isScheduledTaskDoneOnDate(t, dateStr));
+  return areAllScheduledTasksDoneForDateInState(state, dateStr);
 }
 
 function isTravelDate(dateStr) {
-  return Boolean(state.travelDatesByDate && state.travelDatesByDate[dateStr]);
+  return isTravelDateInState(state, dateStr);
 }
 
 function isTravelActiveToday() {
-  return Boolean(state.travelMode || isTravelDate(getLogicalTodayStr()));
+  return isTravelActiveTodayInState(state);
 }
 
 function getStarStatusForDate(dateStr, hasActivity) {
-  const hasDailyTasksDone = Boolean(state.dailyStarsByDate[dateStr]);
-  const scheduledDone = areAllScheduledTasksDoneForDate(dateStr);
-  const hasGoldStar = hasDailyTasksDone && scheduledDone && hasActivity;
-  const hasSilverStar = hasDailyTasksDone && scheduledDone && !hasActivity;
-  const hasBronzeStar = hasDailyTasksDone && !scheduledDone;
-  return { hasDailyTasksDone, scheduledDone, hasGoldStar, hasSilverStar, hasBronzeStar };
+  return getStarStatusForDateInState(state, dateStr, hasActivity);
 }
 
 function computeStreakAndFreezes(nowObj = new Date()) {
@@ -810,140 +397,7 @@ function computeStreakAndFreezes(nowObj = new Date()) {
   if (streakCache.key === cacheKey && streakCache.result) {
     return streakCache.result;
   }
-
-  const requireDailyStar = state.dailyTasks.length > 0;
-  const travelDates = new Set(
-    Object.keys(state.travelDatesByDate || {}).filter(
-      (dStr) => Boolean(state.travelDatesByDate[dStr]) && /^\d{4}-\d{2}-\d{2}$/.test(dStr)
-    )
-  );
-  const travelBridgeDates = new Set();
-  const qualifyingDates = Array.from(
-    new Set(
-      state.logs
-        .map((l) => l.date)
-        .filter((dStr) => {
-          if (travelDates.has(dStr)) return false;
-          const dailyOk = !requireDailyStar || Boolean(state.dailyStarsByDate[dStr]);
-          return dailyOk && areAllScheduledTasksDoneForDate(dStr);
-        })
-    )
-  ).sort();
-  const qualifyingSet = new Set(qualifyingDates);
-  const frozenDates = new Set();
-  const streakDayNumByDate = new Map();
-
-  if (qualifyingDates.length === 0) {
-    const emptyResult = {
-      currentStreak: 0,
-      bestStreak: 0,
-      availableFreezes: 0,
-      consecutiveActive: 0,
-      frozenDates,
-      travelDates,
-      travelBridgeDates,
-      qualifyingSet,
-      streakChainSet: new Set(),
-      streakDayNumByDate
-    };
-    streakCache = { key: cacheKey, result: emptyResult };
-    return emptyResult;
-  }
-
-  const todayObj = getLogicalTodayDate(nowObj);
-  const todayStr = toLocalDateStr(todayObj);
-  const minAllowedDate = new Date(todayObj.getFullYear() - 10, todayObj.getMonth(), todayObj.getDate());
-  const maxAllowedDate = new Date(todayObj.getFullYear() + 1, todayObj.getMonth(), todayObj.getDate());
-  const validQualifyingDates = qualifyingDates.filter((dStr) => {
-    if (typeof dStr !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(dStr)) return false;
-    const d = parseLocalDateStr(dStr);
-    return d >= minAllowedDate && d <= maxAllowedDate;
-  });
-  if (validQualifyingDates.length === 0) {
-    const emptyResult = {
-      currentStreak: 0,
-      bestStreak: 0,
-      availableFreezes: 0,
-      consecutiveActive: 0,
-      frozenDates,
-      travelDates,
-      travelBridgeDates,
-      qualifyingSet,
-      streakChainSet: new Set(),
-      streakDayNumByDate
-    };
-    streakCache = { key: cacheKey, result: emptyResult };
-    return emptyResult;
-  }
-  const firstDateObj = parseLocalDateStr(validQualifyingDates[0]);
-  const lastQualifyingObj = parseLocalDateStr(validQualifyingDates[validQualifyingDates.length - 1]);
-  const endDateObj = lastQualifyingObj > todayObj ? lastQualifyingObj : todayObj;
-
-  let currentStreak = 0;
-  let bestStreak = 0;
-  let availableFreezes = 0;
-  let consecutiveActive = 0;
-
-  const cursor = new Date(
-    firstDateObj.getFullYear(),
-    firstDateObj.getMonth(),
-    firstDateObj.getDate()
-  );
-
-  while (cursor <= endDateObj) {
-    const dStr = toLocalDateStr(cursor);
-
-    if (travelDates.has(dStr)) {
-      // Travel Mode day: streak paused, no freeze consumed, freeze progress reset to 0/3d
-      consecutiveActive = 0;
-      if (currentStreak > 0) {
-        travelBridgeDates.add(dStr);
-        streakDayNumByDate.set(dStr, currentStreak);
-      }
-    } else if (qualifyingSet.has(dStr)) {
-      currentStreak++;
-      consecutiveActive++;
-      streakDayNumByDate.set(dStr, currentStreak);
-      if (currentStreak > bestStreak) {
-        bestStreak = currentStreak;
-      }
-      if (consecutiveActive >= STREAK_FREEZE_INTERVAL) {
-        if (availableFreezes < MAX_STREAK_FREEZES) {
-          availableFreezes++;
-        }
-        consecutiveActive = 0;
-      }
-    } else if (dStr < todayStr) {
-      // Missed past day
-      consecutiveActive = 0;
-      if (currentStreak > 0) {
-        if (availableFreezes > 0) {
-          availableFreezes--;
-          frozenDates.add(dStr);
-          streakDayNumByDate.set(dStr, currentStreak);
-        } else {
-          currentStreak = 0;
-        }
-      }
-    }
-
-    cursor.setDate(cursor.getDate() + 1);
-  }
-
-  const streakChainSet = new Set([...qualifyingSet, ...frozenDates, ...travelBridgeDates]);
-
-  const result = {
-    currentStreak,
-    bestStreak,
-    availableFreezes,
-    consecutiveActive,
-    frozenDates,
-    travelDates,
-    travelBridgeDates,
-    qualifyingSet,
-    streakChainSet,
-    streakDayNumByDate
-  };
+  const result = computeStreakAndFreezesPure(state, nowObj);
   streakCache = { key: cacheKey, result };
   return result;
 }
@@ -1000,46 +454,7 @@ function evaluateTodayDailyStar(announceIfEarned = false) {
 }
 
 function getTodayStarProgress() {
-  const todayStr = getLogicalTodayStr();
-  const dailyTotal = state.dailyTasks.length;
-  const dailyDone = state.dailyTasks.filter((t) => Boolean(t.doneToday)).length;
-  const allDailyDone = dailyTotal > 0 && dailyDone === dailyTotal;
-
-  const hasActivityToday = state.logs.some((l) => l.date === todayStr);
-
-  const schedTasks = Array.isArray(state.scheduledTasks) ? state.scheduledTasks : [];
-  const schedDueTasks = schedTasks.filter((t) => isTaskDueOnDate(t, todayStr));
-  const schedDue = schedDueTasks.length;
-  const schedDone = schedDueTasks.filter((t) => isScheduledTaskDoneOnDate(t, todayStr)).length;
-  const allSchedDone = schedDue === 0 || schedDone === schedDue;
-
-  const criteriaMet =
-    (allDailyDone ? 1 : 0) +
-    (hasActivityToday ? 1 : 0) +
-    (allSchedDone ? 1 : 0);
-  const criteriaTotal = 3;
-
-  const starTier =
-    allDailyDone && allSchedDone && hasActivityToday
-      ? "gold"
-      : allDailyDone && allSchedDone
-        ? "silver"
-        : allDailyDone
-          ? "bronze"
-          : "none";
-
-  return {
-    dailyDone,
-    dailyTotal,
-    allDailyDone,
-    hasActivityToday,
-    schedDone,
-    schedDue,
-    allSchedDone,
-    criteriaMet,
-    criteriaTotal,
-    starTier
-  };
+  return getTodayStarProgressInState(state);
 }
 
 function getActiveList() {
@@ -1054,28 +469,6 @@ function getHeroSelectedIds() {
   const validIds = raw.filter((id) => state.lists.some((l) => l.id === id));
   if (validIds.length > 0) return validIds;
   return [getActiveList().id];
-}
-
-function getNextProcrastinationTarget(task) {
-  const subtasks = Array.isArray(task && task.subtasks) ? task.subtasks : [];
-  const firstIncompleteIndex = subtasks.findIndex((s) => !s.done);
-  if (firstIncompleteIndex !== -1) {
-    const firstIncomplete = subtasks[firstIncompleteIndex];
-    return {
-      title: firstIncomplete.title,
-      subtaskId: firstIncomplete.id,
-      parentTitle: task.title,
-      subtaskIndex: firstIncompleteIndex + 1,
-      subtaskTotal: subtasks.length
-    };
-  }
-  return {
-    title: task.title,
-    subtaskId: null,
-    parentTitle: null,
-    subtaskIndex: 0,
-    subtaskTotal: 0
-  };
 }
 
 function getActiveHeroPool() {
@@ -1157,171 +550,6 @@ function syncListColorReferences(list) {
   if (state.activeDecision && state.activeDecision.listId === list.id) {
     state.activeDecision.color = listColor;
   }
-}
-
-// Instant Floating Hover Tooltip for Monthly Calendar Pills, "+N more", and Star Badges
-function showCalendarTooltip(htmlContent, mouseEvent) {
-  const tooltip = document.getElementById("cal-hover-tooltip");
-  if (!tooltip) return;
-  tooltip.innerHTML = htmlContent;
-  tooltip.classList.remove("hidden");
-  positionCalendarTooltip(mouseEvent);
-}
-
-function positionCalendarTooltip(mouseEvent) {
-  const tooltip = document.getElementById("cal-hover-tooltip");
-  if (!tooltip || tooltip.classList.contains("hidden")) return;
-
-  const offset = 12;
-  const rect = tooltip.getBoundingClientRect();
-  let left = mouseEvent.clientX + offset;
-  let top = mouseEvent.clientY + offset;
-
-  if (left + rect.width > window.innerWidth - 12) {
-    left = mouseEvent.clientX - rect.width - offset;
-  }
-  if (top + rect.height > window.innerHeight - 12) {
-    top = mouseEvent.clientY - rect.height - offset;
-  }
-
-  tooltip.style.left = `${Math.max(8, left)}px`;
-  tooltip.style.top = `${Math.max(8, top)}px`;
-}
-
-function hideCalendarTooltip() {
-  const tooltip = document.getElementById("cal-hover-tooltip");
-  if (tooltip) {
-    tooltip.classList.add("hidden");
-  }
-}
-
-function closeCalendarDayPopover() {
-  openCalendarPopoverDate = null;
-  const popover = document.getElementById("cal-day-popover");
-  if (!popover) return;
-  popover.classList.add("hidden");
-  popover.classList.remove("is-open");
-  popover.innerHTML = "";
-}
-
-function openCalendarDayPopover(dateStr, anchorEl = null) {
-  const popover = document.getElementById("cal-day-popover");
-  if (!popover) return;
-
-  const scheduledTasksList = Array.isArray(state.scheduledTasks) ? state.scheduledTasks : [];
-  const dayScheduled = scheduledTasksList.filter((t) => shouldShowTaskOnCalendar(t, dateStr));
-  const dayNote = (state.dailyNotesByDate && state.dailyNotesByDate[dateStr]) || "";
-  if (dayScheduled.length === 0 && !dayNote) {
-    closeCalendarDayPopover();
-    return;
-  }
-
-  openCalendarPopoverDate = dateStr;
-  const todayStr = getLogicalTodayStr();
-  const dateObj = parseLocalDateStr(dateStr);
-  const dateLabel =
-    dateStr === todayStr
-      ? "Today"
-      : `${SHORT_MONTH_NAMES[dateObj.getMonth()]} ${dateObj.getDate()}, ${dateObj.getFullYear()}`;
-  const doneCount = dayScheduled.filter((t) => isScheduledTaskDoneOnCalendarDate(t, dateStr)).length;
-
-  popover.dataset.dateStr = dateStr;
-  popover.innerHTML = `
-    <div class="cal-popover-header">
-      <div class="cal-popover-title-group">
-        <strong class="cal-popover-date">${escapeHtml(dateLabel)}</strong>
-        ${
-          dayScheduled.length > 0
-            ? `<span class="badge ${doneCount === dayScheduled.length ? "badge-success" : ""}">${doneCount}/${dayScheduled.length} done</span>`
-            : ""
-        }
-      </div>
-      <button type="button" class="btn-icon cal-popover-close-btn" title="Close" aria-label="Close day details popover">✕</button>
-    </div>
-    ${
-      dayNote
-        ? `
-      <div class="cal-popover-note">
-        <div class="cal-popover-note-content">
-          <span class="cal-popover-note-label">📝 Note</span>
-          <p class="cal-popover-note-text">${escapeHtml(dayNote)}</p>
-        </div>
-        <div class="cal-popover-note-actions">
-          <button type="button" class="btn-icon cal-popover-edit-note-btn" title="Edit note" aria-label="Edit note">
-            ${ICON_EDIT_SVG}
-          </button>
-          <button type="button" class="btn-icon danger cal-popover-delete-note-btn" title="Delete note" aria-label="Delete note">
-            ${ICON_TRASH_SVG}
-          </button>
-        </div>
-      </div>
-    `
-        : ""
-    }
-    ${
-      dayScheduled.length > 0
-        ? `
-      <ul class="cal-popover-list">
-        ${dayScheduled
-          .map((task) => {
-            const isDone = isScheduledTaskDoneOnCalendarDate(task, dateStr);
-            const isOverdue = task.type === "once" && dateStr < todayStr && !isDone;
-            const typeLabel =
-              task.type === "repeat"
-                ? formatScheduledTaskMeta(task, todayStr).label
-                : isOverdue
-                  ? "Overdue"
-                  : "Scheduled";
-            return `
-              <li class="cal-popover-item ${isDone ? "is-done" : ""} ${isOverdue ? "is-overdue" : ""}" data-sched-id="${escapeHtml(task.id)}">
-                <div class="cal-popover-item-info">
-                  <span class="cal-popover-item-title">${escapeHtml(task.title)}</span>
-                  <span class="cal-popover-item-meta">${escapeHtml(typeLabel)}</span>
-                </div>
-                <button
-                  type="button"
-                  class="btn-icon cal-popover-toggle-btn ${isDone ? "is-done" : ""}"
-                  title="${isDone ? `Unmark '${escapeHtml(task.title)}'` : `Mark '${escapeHtml(task.title)}' as complete`}"
-                  aria-pressed="${isDone ? "true" : "false"}"
-                >✓</button>
-              </li>
-            `;
-          })
-          .join("")}
-      </ul>
-    `
-        : ""
-    }
-  `;
-
-  popover.classList.remove("hidden");
-  popover.classList.remove("is-open");
-
-  const resolvedAnchor =
-    anchorEl ||
-    document.querySelector(`#calendar-grid [data-date-str="${CSS.escape(dateStr)}"]`);
-
-  if (resolvedAnchor) {
-    const anchorRect = resolvedAnchor.getBoundingClientRect();
-    const popRect = popover.getBoundingClientRect();
-    const margin = 10;
-
-    let left = anchorRect.left + anchorRect.width / 2 - popRect.width / 2;
-    left = Math.max(margin, Math.min(left, window.innerWidth - popRect.width - margin));
-
-    let top = anchorRect.bottom + 8;
-    if (top + popRect.height > window.innerHeight - margin) {
-      top = anchorRect.top - popRect.height - 8;
-    }
-    top = Math.max(margin, Math.min(top, window.innerHeight - popRect.height - margin));
-
-    popover.style.left = `${left}px`;
-    popover.style.top = `${top}px`;
-  }
-
-  requestAnimationFrame(() => {
-    popover.classList.add("is-open");
-  });
 }
 
 function setModalWeight(weight) {
@@ -1559,193 +787,7 @@ function showToast(message, options = {}) {
   }, timeoutMs);
 }
 
-// Theme Handling
-const ASTROLOGY_DAY_PROMPTS = [
-  // 0: Sunday (Sun)
-  [
-    "What is the Sun calling me to do?",
-    "What does the Sun call for?",
-    "What would the Sun have me pursue?"
-  ],
-  // 1: Monday (Moon)
-  [
-    "What is the Moon guiding me to do?",
-    "What does the Moon ask?",
-    "What would the Moon have me tend to?"
-  ],
-  // 2: Tuesday (Mars)
-  [
-    "What is Mars daring me to do?",
-    "What does Mars demand?",
-    "What would Mars have me tackle?"
-  ],
-  // 3: Wednesday (Mercury)
-  [
-    "What is Mercury nudging me to do?",
-    "What does Mercury propose?",
-    "What would Mercury have me explore?"
-  ],
-  // 4: Thursday (Jupiter)
-  [
-    "What is Jupiter inviting me to do?",
-    "What does Jupiter encourage?",
-    "What would Jupiter have me embrace?"
-  ],
-  // 5: Friday (Venus)
-  [
-    "What is Venus tempting me to do?",
-    "What does Venus wish for?",
-    "What would Venus have me indulge in?"
-  ],
-  // 6: Saturday (Saturn)
-  [
-    "What is Saturn expecting me to do?",
-    "What does Saturn assign?",
-    "What would Saturn have me complete?"
-  ]
-];
-
-let astrologyHeroPromptIndex = Math.floor(Math.random() * 3);
-
-function getAstrologyHeroTitle() {
-  const dayIdx = getLogicalTodayDate().getDay();
-  const options = ASTROLOGY_DAY_PROMPTS[dayIdx] || ASTROLOGY_DAY_PROMPTS[0];
-  return options[astrologyHeroPromptIndex % options.length];
-}
-
-const TAROT_HERO_PROMPTS = [
-  "What card does fate turn over next?",
-  "The deck is shuffled. What will you draw?",
-  "Which Arcana guides your next move?",
-  "Cut the deck and see what awaits.",
-  "What omen lies face-down on the table?",
-  "The Major Arcana are watching. Draw a card.",
-  "What destiny sits at the top of the deck?",
-  "Pull a card from the spread of today.",
-  "What does the next card reveal?",
-  "A card waits to be turned. What is it?"
-];
-
-let tarotHeroPromptIndex = Math.floor(Math.random() * TAROT_HERO_PROMPTS.length);
-
-function getTarotHeroTitle() {
-  return TAROT_HERO_PROMPTS[tarotHeroPromptIndex % TAROT_HERO_PROMPTS.length];
-}
-
-const ASTROLOGY_QUIPS = [
-  "Mercury is in microwave, so you must do this.",
-  "Venus demands it. Do not argue with a planet.",
-  "Saturn looked at your to-do list and sighed. Proceed.",
-  "Your aura is 73% chaotic today — this will balance your vibes.",
-  "Moon in Sagittarius says: no excuses, bestie.",
-  "Jupiter aligned with your snack drawer. Destiny calls.",
-  "The cosmos checked your birth chart and said 'just do the thing.'",
-  "A mysterious comet whispered that this is your main-character arc."
-];
-
-const TAROT_QUIPS = [
-  "The Fool says: leap first, overthink never.",
-  "The Magician reminds you: you already have the tools. Now start.",
-  "The Hermit approves of this quiet quest.",
-  "The Chariot demands momentum — no stalling.",
-  "Wheel of Fortune spun in your favor. Take the hint.",
-  "Strength isn't brute force — it's finally doing this task.",
-  "The Tower wouldn't collapse if you just knocked this out.",
-  "The Star says: good vibes ahead once this is logged.",
-  "Justice has weighed your excuses and found them lacking.",
-  "The World awaits on the other side of completing this."
-];
-
-const WIN95_HERO_PROMPTS = [
-  "DecideForMe.exe is ready. Run an activity?",
-  "No illegal operations detected. What's next?",
-  "Select a task to execute in your free time:",
-  "C:\\Users\\You> What should we run next?",
-  "Task Manager recommends doing something fun.",
-  "Click 'Run Decide.exe' to roll the dice."
-];
-
-let win95HeroPromptIndex = Math.floor(Math.random() * WIN95_HERO_PROMPTS.length);
-
-function getWin95HeroTitle() {
-  return WIN95_HERO_PROMPTS[win95HeroPromptIndex % WIN95_HERO_PROMPTS.length];
-}
-
-const WIN95_QUIPS = [
-  "DecideForMe.exe has performed a valid operation.",
-  "It is now safe to complete this activity.",
-  "Clippy says: Looks like you're trying to be productive!",
-  "0 errors, 0 warnings. Proceed with this task.",
-  "Plug and Play detected: high-priority fun ahead.",
-  "Saved to C:\\HABITS\\TODAY.LOG — go knock it out!",
-  "System resources are 98% ready for this activity.",
-  "Press OK to acknowledge your fate."
-];
-
-const SATC_HERO_PROMPTS = [
-  "I couldn't help but wonder... what should we do next?",
-  "The city is waiting. What's on the agenda?",
-  "What's the next chapter in today's column?",
-  "Shoes on, schedule open — what should we do?",
-  "Before the evening starts: what's the move?"
-];
-
-let satcHeroPromptIndex = Math.floor(Math.random() * SATC_HERO_PROMPTS.length);
-
-function getSatcHeroTitle() {
-  return SATC_HERO_PROMPTS[satcHeroPromptIndex % SATC_HERO_PROMPTS.length];
-}
-
-const SATC_QUIPS = [
-  "I couldn't help but wonder... was I avoiding this, or was this avoiding me?",
-  "Carrie spent $40,000 on shoes instead of a down payment. You can handle this.",
-  "Miranda just sighed, checked her watch, and said 'obviously do this one.'",
-  "Charlotte has already color-coded, monogrammed, and thanked you for doing this.",
-  "Samantha says: 'Honey, life's too short to stare at a to-do list. Do it and get a drink.'",
-  "If Stanford can survive Carrie's monologues, you can survive this.",
-  "No, you don't need three brunches to dissect this choice. Just go.",
-  "Big finally committed to something—and it's you doing this right now."
-];
-
-const DARK_PROCRASTINATION_JACKPOT_QUIPS = [
-  "🎰 JACKPOT! You beat 99-to-1 odds! Congratulations on your incredible luck—your grand prize is doing the thing you've been avoiding.",
-  "🎉 1% LOTTERY WINNER! Out of all the fun things you could've rolled, you hit the rarest ticket in the house. Time to tackle what you didn't want to do!",
-  "🏆 Against 100-to-1 odds, you won the grand prize! Lucky you—now go knock out the task you've been putting off.",
-  "🎲 1% Critical Hit! Congratulations, lucky roller—fate says your reward is finally doing the thing you've been dodging."
-];
-
-const ASTROLOGY_PROCRASTINATION_JACKPOT_QUIPS = [
-  "🔮 1% COSMIC JACKPOT! A once-in-a-century planetary alignment just chose you—congratulations on your absurdly lucky stars! Now you must face the task you banished to the Void.",
-  "✨ THE STARS HIT THE LOTTERY FOR YOU! 1% cosmic odds, and somehow you pulled it. How lucky! The universe insists you finally do what you've been avoiding.",
-  "🌠 1% ASTRAL MIRACLE! Saturn and Jupiter both gasped at your luck. Congrats—your celestial prize is doing the one thing you really didn't want to do!",
-  "🌙 FORTUNE'S FAVORITE (1% ODDS)! Congratulations on this rare celestial blessing. Now channel that lucky energy into conquering the Void!"
-];
-
-const TAROT_PROCRASTINATION_JACKPOT_QUIPS = [
-  "🃏 1% ARCANA JACKPOT! The Wheel of Fortune spun a 1-in-100 miracle just for you—how lucky! Now turn over that reversed card and do what you've been avoiding.",
-  "🕯️ FATE'S RAREST DRAW (1% ODDS)! Congratulations, fortunate soul—you beat the whole deck! Your destiny is to finally face the task you didn't want to pull.",
-  "✦ THE DECK HAS SPOKEN (1% CHANCE)! What astonishing luck! The Major Arcana congratulate you—and demand you complete the shadow task you've been dodging.",
-  "🌑 1% LUCKY OMEN! Out of every card on the table, you drew the rarest twist of fate. Congrats—time to conquer the task you kept face-down!"
-];
-
-const WIN95_PROCRASTINATION_JACKPOT_QUIPS = [
-  "🎰 C:\\LUCK\\JACKPOT.EXE! You just hit a 1% system lottery! Congratulations, User #1,000,000—your prize is emptying this task from the Recycle Bin!",
-  "🖥️ 1% RARE SYSTEM EVENT! What unbelievable luck! DecideForMe.exe congratulates you—now please execute the task you've been minimizing all day.",
-  "💾 CONGRATULATIONS! YOU WON THE 1% LOTTERY! No, this isn't a pop-up ad—you really rolled the Recycle Bin. Time to do what you didn't want to do!",
-  "🏆 0x000001% CRITICAL LUCKY OPERATION! Clippy is throwing confetti! Your reward for beating 99-to-1 odds is doing the task you've been putting off."
-];
-
-const SATC_PROCRASTINATION_JACKPOT_QUIPS = [
-  "📝 1% POST-IT JACKPOT! 'I'm sorry. I can't. Don't hate me—you rolled the one task you've been avoiding.'",
-  "🍸 1% RARE TWIST! You beat 100-to-1 odds—consider this your sign to finally cross off what you've been putting off.",
-  "✨ 1% COLUMN PLOT TWIST! Lucky you—today's grand prize is conquering the errand you kept leaving for later."
-];
-
-function normalizeTheme(theme) {
-  if (theme === "astrology" || theme === "tarot" || theme === "win95" || theme === "satc") return theme;
-  return "dark";
-}
-
+// Theme helpers bound to current state
 function isAstrologyTheme() {
   return state.theme === "astrology";
 }
@@ -1762,173 +804,12 @@ function isSatcTheme() {
   return state.theme === "satc";
 }
 
-function pickSeededQuip(decision, quips) {
-  if (!decision) return quips[0];
-  const seedStr = `${decision.itemId || ""}|${decision.title || ""}|${decision.rerolls || 0}|${getLogicalTodayStr()}`;
-  let hash = 0;
-  for (let i = 0; i < seedStr.length; i++) {
-    hash = (hash * 31 + seedStr.charCodeAt(i)) >>> 0;
-  }
-  return quips[hash % quips.length];
-}
-
-function getProcrastinationJackpotQuip(decision) {
-  if (isAstrologyTheme()) return pickSeededQuip(decision, ASTROLOGY_PROCRASTINATION_JACKPOT_QUIPS);
-  if (isTarotTheme()) return pickSeededQuip(decision, TAROT_PROCRASTINATION_JACKPOT_QUIPS);
-  if (isWin95Theme()) return pickSeededQuip(decision, WIN95_PROCRASTINATION_JACKPOT_QUIPS);
-  if (isSatcTheme()) return pickSeededQuip(decision, SATC_PROCRASTINATION_JACKPOT_QUIPS);
-  return pickSeededQuip(decision, DARK_PROCRASTINATION_JACKPOT_QUIPS);
-}
-
 function getThemeQuip(decision) {
-  if (decision && decision.isProcrastinationJackpot) {
-    return getProcrastinationJackpotQuip(decision);
-  }
-  if (isAstrologyTheme()) return pickSeededQuip(decision, ASTROLOGY_QUIPS);
-  if (isTarotTheme()) return pickSeededQuip(decision, TAROT_QUIPS);
-  if (isWin95Theme()) return pickSeededQuip(decision, WIN95_QUIPS);
-  if (isSatcTheme()) return pickSeededQuip(decision, SATC_QUIPS);
-  return "";
-}
-
-function applyThemeCopy() {
-  const astro = isAstrologyTheme();
-  const tarot = isTarotTheme();
-  const win95 = isWin95Theme();
-  const satc = isSatcTheme();
-
-  const brandSubtitle = document.querySelector(".brand-subtitle");
-  if (brandSubtitle) {
-    brandSubtitle.textContent = astro
-      ? "The stars have opinions. Let the cosmos decide."
-      : tarot
-        ? "Shuffle the deck. Let the cards decide."
-        : win95
-          ? "DecideForMe.exe — Check what you're up for, and click Run."
-          : satc
-            ? "I couldn't help but wonder... what should we do today?"
-            : "Check what you're up for, and roll the dice.";
-  }
-
-  const heroIdleTitle = document.getElementById("hero-idle-title");
-  if (heroIdleTitle) {
-    heroIdleTitle.textContent = astro
-      ? getAstrologyHeroTitle()
-      : tarot
-        ? getTarotHeroTitle()
-        : win95
-          ? getWin95HeroTitle()
-          : satc
-            ? getSatcHeroTitle()
-            : "What should we do next?";
-  }
-
-  const decideDiceIcon = document.getElementById("decide-dice-icon");
-  if (decideDiceIcon) {
-    decideDiceIcon.textContent = astro ? "🔮" : tarot ? "🃏" : win95 ? "💾" : satc ? "🍸" : "🎲";
-  }
-
-  const decideLabel = document.getElementById("btn-decide-label");
-  if (decideLabel) {
-    decideLabel.textContent = astro
-      ? "Consult the Stars!"
-      : tarot
-        ? "Draw a Card!"
-        : win95
-          ? "Run Decide.exe"
-          : satc
-            ? "Pick My Next Move!"
-            : "Decide For Me!";
-  }
-
-  const rollingDiceIcon = document.getElementById("rolling-dice-icon");
-  if (rollingDiceIcon) {
-    rollingDiceIcon.textContent = astro ? "🔮" : tarot ? "🃏" : win95 ? "⌛" : satc ? "🍸" : "🎲";
-  }
-
-  const rollingLabelText = document.getElementById("rolling-label-text");
-  if (rollingLabelText) {
-    rollingLabelText.textContent = astro
-      ? "Aligning your chakras & blaming Mercury..."
-      : tarot
-        ? "Shuffling the Major Arcana..."
-        : win95
-          ? "Searching C:\\ACTIVITIES\\POOL..."
-          : satc
-            ? "Checking the city's agenda..."
-            : "Rolling your checked pool...";
-  }
-
-  const rerollLabel = document.getElementById("btn-reroll-label");
-  if (rerollLabel) {
-    rerollLabel.textContent = astro
-      ? "🌙 Defy Fate (Re-roll)"
-      : tarot
-        ? "🃏 Draw Another (Re-roll)"
-        : win95
-          ? "🎲 Retry (Re-roll)"
-          : satc
-            ? "🍸 Re-roll"
-            : "🎲 Re-roll";
-  }
-
-  const sectionLabels = [
-    ["section-label-activity-lists", "✨ Sacred Scrolls", "🃏 The Deck", "📁 Activity Lists", "👠 Activity Lists", "Activity Lists"],
-    ["section-label-daily-tasks", "🕯️ Daily Rituals", "🕯️ Daily Spread", "📋 Daily Checklist", "🍸 Daily Checklist", "Daily Checklist"],
-    ["section-label-scheduled-tasks", "📜 To-Do & Schedule", "📜 To-Do & Schedule", "🗓️ To-Do & Schedule", "📅 To-Do & Schedule", "To-Do & Schedule"],
-    ["section-label-procrastination", "🕳️ The Void (Procrastination)", "🌑 Reversed Cards (Procrastination)", "🗑️ Recycle Bin (Procrastination)", "💅 Procrastination List", "Procrastination List"]
-  ];
-  sectionLabels.forEach(([id, astroText, tarotText, win95Text, satcText, darkText]) => {
-    const el = document.getElementById(id);
-    if (el) {
-      el.textContent = astro
-        ? astroText
-        : tarot
-          ? tarotText
-          : win95
-            ? win95Text
-            : satc
-              ? satcText
-              : darkText;
-    }
-  });
+  return getThemeQuipForTheme(state.theme, decision);
 }
 
 function applyTheme(force = false) {
-  state.theme = normalizeTheme(state.theme);
-  if (!force && lastAppliedTheme === state.theme) {
-    return;
-  }
-  lastAppliedTheme = state.theme;
-  document.documentElement.setAttribute("data-theme", state.theme);
-  const currentThemeMeta =
-    state.theme === "astrology"
-      ? { icon: "🔮", label: "Astrology Theme", metaColor: "#0c071b" }
-      : state.theme === "tarot"
-        ? { icon: "🃏", label: "Tarot Theme", metaColor: "#12090d" }
-        : state.theme === "win95"
-          ? { icon: "🖥️", label: "Windows 95", metaColor: "#008080" }
-          : state.theme === "satc"
-            ? { icon: "👠", label: "Sex and the City", metaColor: "#fbf7f4" }
-            : { icon: "🌙", label: "Dark Theme", metaColor: "#0f1117" };
-  const icon = document.getElementById("theme-icon");
-  if (icon) {
-    icon.textContent = currentThemeMeta.icon;
-  }
-  const label = document.getElementById("theme-label");
-  if (label) {
-    label.textContent = currentThemeMeta.label;
-  }
-  document.querySelectorAll(".theme-option").forEach((opt) => {
-    const isActive = opt.dataset.themeValue === state.theme;
-    opt.classList.toggle("is-active", isActive);
-    opt.setAttribute("aria-checked", isActive ? "true" : "false");
-  });
-  const metaThemeColor = document.getElementById("meta-theme-color");
-  if (metaThemeColor) {
-    metaThemeColor.setAttribute("content", currentThemeMeta.metaColor);
-  }
-  applyThemeCopy();
+  state.theme = applyThemeDom(state.theme, force);
 }
 
 /**
@@ -2021,16 +902,6 @@ function syncEditModeButton(btnId, labelId, isEditing) {
   if (label) {
     label.textContent = isEditing ? "Done" : "Edit";
   }
-}
-
-function reorderArrayById(arr, fromId, toId) {
-  if (!Array.isArray(arr)) return false;
-  const fromIdx = arr.findIndex((item) => item.id === fromId);
-  const toIdx = arr.findIndex((item) => item.id === toId);
-  if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return false;
-  const [moved] = arr.splice(fromIdx, 1);
-  arr.splice(toIdx, 0, moved);
-  return true;
 }
 
 /**
@@ -2747,45 +1618,6 @@ function renderDailyTasks() {
   listEl.replaceChildren(frag);
 }
 
-function formatScheduledTaskMeta(task, todayStr) {
-  if (task.type === "repeat") {
-    const rule = task.repeatRule || {};
-    if (rule.freq === "monthly") {
-      const dayNum = Math.min(Math.max(1, Number(rule.monthDay) || 1), 31);
-      const suffix =
-        dayNum % 10 === 1 && dayNum !== 11
-          ? "st"
-          : dayNum % 10 === 2 && dayNum !== 12
-            ? "nd"
-            : dayNum % 10 === 3 && dayNum !== 13
-              ? "rd"
-              : "th";
-      return { label: `Monthly · ${dayNum}${suffix}`, isRepeat: true, isOverdue: false };
-    }
-    const shortDays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-    const days = Array.isArray(rule.weekdays) ? [...rule.weekdays].sort((a, b) => a - b) : [];
-    const label =
-      days.length === 7
-        ? "Every day"
-        : days.length > 0
-          ? days.map((d) => shortDays[d]).filter(Boolean).join(", ")
-          : "Weekly";
-    return { label, isRepeat: true, isOverdue: false };
-  }
-
-  if (!task.dueDate || task.dueDate === todayStr) {
-    return { label: "Today", isRepeat: false, isOverdue: false };
-  }
-
-  const overdue = isScheduledTaskOverdue(task, todayStr);
-  const d = parseLocalDateStr(task.dueDate);
-  const dateLabel = `${SHORT_MONTH_NAMES[d.getMonth()]} ${d.getDate()}`;
-  if (overdue) {
-    return { label: `Overdue · ${dateLabel}`, isRepeat: false, isOverdue: true };
-  }
-  return { label: dateLabel, isRepeat: false, isOverdue: false };
-}
-
 function renderScheduledTasks() {
   const cardEl = document.getElementById("scheduled-tasks-card");
   const progressBadgeEl = document.getElementById("scheduled-tasks-progress-badge");
@@ -2840,7 +1672,15 @@ function renderScheduledTasks() {
             const db = getScheduledTaskTargetDate(b, todayStr);
             return da < db ? -1 : da > db ? 1 : 0;
           })
-      : tasks.filter((t) => isTaskDueOnDate(t, todayStr) || isScheduledTaskOverdue(t, todayStr));
+      : tasks.filter(
+          (t) =>
+            isTaskDueOnDate(t, todayStr) ||
+            isScheduledTaskOverdue(t, todayStr) ||
+            (t.type === "once" &&
+              Boolean(t.dueDate) &&
+              t.dueDate < todayStr &&
+              isScheduledTaskDoneOnDate(t, todayStr))
+        );
 
   if (visibleTasks.length === 0) {
     const emptyMsg =
@@ -3105,50 +1945,6 @@ function renderProcrastinationList() {
   listEl.replaceChildren(frag);
 }
 
-// Weighted Random Pick Engine
-function pickWeightedItem(candidates) {
-  const totalWeight = candidates.reduce((sum, item) => sum + normalizeWeight(item.weight), 0);
-  let randomVal = Math.random() * totalWeight;
-  for (const item of candidates) {
-    randomVal -= normalizeWeight(item.weight);
-    if (randomVal <= 0) {
-      return { item, totalWeight };
-    }
-  }
-  return { item: candidates[candidates.length - 1], totalWeight };
-}
-
-/**
- * Builds a dynamic deceleration delay schedule whose total matches ROLL_DURATION_MS.
- * Keeps individual ticks snappy regardless of duration and finishes with a brief lock-in hold.
- */
-function getRollDelaysMs() {
-  const totalMs = Math.max(150, ROLL_DURATION_MS);
-  const lockHoldMs = Math.min(240, Math.max(80, Math.round(totalMs * 0.1)));
-  const spinBudgetMs = totalMs - lockHoldMs;
-
-  const MIN_TICK_MS = 55;
-  const MAX_TICK_MS = 250;
-  const DECEL_EXPONENT = 2.4;
-  const spinTicks = Math.max(3, Math.round(spinBudgetMs / 112));
-
-  const rawWeights = [];
-  for (let i = 0; i < spinTicks; i++) {
-    const t = i / (spinTicks - 1);
-    rawWeights.push(MIN_TICK_MS + (MAX_TICK_MS - MIN_TICK_MS) * Math.pow(t, DECEL_EXPONENT));
-  }
-
-  const rawSum = rawWeights.reduce((sum, w) => sum + w, 0);
-  const scale = spinBudgetMs / rawSum;
-  const delays = rawWeights.map((w) => Math.round(w * scale));
-
-  const roundedSum = delays.reduce((sum, d) => sum + d, 0);
-  delays[delays.length - 1] += spinBudgetMs - roundedSum;
-  delays.push(lockHoldMs);
-
-  return delays;
-}
-
 function clearSweepingHighlight() {
   document
     .querySelectorAll("#hero-candidate-pills .hero-candidate-chip.is-sweeping")
@@ -3166,20 +1962,6 @@ function applySweepingHighlight(itemId) {
   }
 }
 
-function buildRollTickSequence(pool, chosen, totalTicks) {
-  const sequence = new Array(totalTicks);
-  sequence[totalTicks - 1] = chosen;
-  let nextItem = chosen;
-  for (let i = totalTicks - 2; i >= 0; i--) {
-    const filtered = pool.filter((item) => item.id !== nextItem.id);
-    const pickFrom = filtered.length > 0 ? filtered : pool;
-    const picked = pickFrom[Math.floor(Math.random() * pickFrom.length)];
-    sequence[i] = picked;
-    nextItem = picked;
-  }
-  return sequence;
-}
-
 function clearCompletingDecisionHold() {
   if (completingDecisionTimers.length > 0) {
     completingDecisionTimers.forEach((t) => clearTimeout(t));
@@ -3188,332 +1970,12 @@ function clearCompletingDecisionHold() {
   completingDecisionSnapshot = null;
 }
 
-function prefersReducedMotion() {
-  return Boolean(
-    window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
-}
-
-/**
- * Pulses the Hero Decision Card with the chosen list's color when a winner is locked in.
- */
-function triggerWinnerAura(listColor) {
-  if (prefersReducedMotion()) return;
-  const cardEl = document.getElementById("decision-card");
-  if (!cardEl) return;
-
-  if (winnerAuraTimer) {
-    clearTimeout(winnerAuraTimer);
-    winnerAuraTimer = null;
-  }
-
-  if (listColor) {
-    cardEl.style.setProperty("--hero-list-color", listColor);
-  }
-  cardEl.classList.remove("winner-aura-pulse");
-  void cardEl.offsetWidth;
-  cardEl.classList.add("winner-aura-pulse");
-
-  winnerAuraTimer = setTimeout(() => {
-    cardEl.classList.remove("winner-aura-pulse");
-    winnerAuraTimer = null;
-  }, 1650);
-}
-
-/**
- * Spawns a lightweight DOM confetti / particle burst from the given trigger element.
- */
 function spawnConfettiBurst(originEl, listColor) {
-  if (prefersReducedMotion()) return;
-
-  const targetEl = originEl || document.getElementById("btn-complete-chosen") || document.getElementById("decision-card");
-  let cx = window.innerWidth / 2;
-  let cy = window.innerHeight / 3;
-  if (targetEl && typeof targetEl.getBoundingClientRect === "function") {
-    const rect = targetEl.getBoundingClientRect();
-    if (rect.width > 0 || rect.height > 0) {
-      cx = rect.left + rect.width / 2;
-      cy = rect.top + rect.height / 2;
-    }
-  }
-
-  const astro = isAstrologyTheme();
-  const tarot = isTarotTheme();
-  const win95 = isWin95Theme();
-  const colors = astro
-    ? [
-        "#f5c451", // Celestial gold
-        "#c084fc", // Nebula violet
-        "#e879f9", // Astral magenta
-        "#67e8f9", // Starlight cyan
-        "#fde047", // Sunburst yellow
-        listColor || PALETTE[0]
-      ]
-    : tarot
-      ? [
-          "#d4a24c", // Antique tarot gold
-          "#e11d48", // Velvet crimson
-          "#f9f1e6", // Parchment ivory
-          "#b8862d", // Burnished bronze
-          "#1a8f6a", // Deep emerald
-          listColor || PALETTE[0]
-        ]
-      : win95
-        ? [
-            "#000080", // Win95 Navy
-            "#008080", // Win95 Teal
-            "#ff0000", // VGA Red
-            "#ffff00", // VGA Yellow
-            "#00ff00", // VGA Lime
-            listColor || PALETTE[0]
-          ]
-        : [
-          listColor || PALETTE[0],
-          "#10b981", // --success
-          "#eab308", // --star-gold
-          "#6366f1", // --accent-primary
-          "#38bdf8", // --freeze-cyan
-          "#f43f5e"
-        ];
-
-  const layer = document.createElement("div");
-  layer.className = "confetti-burst-layer";
-  layer.setAttribute("aria-hidden", "true");
-
-  const particleCount = 24;
-  for (let i = 0; i < particleCount; i++) {
-    const piece = document.createElement("span");
-    piece.className = "confetti-piece";
-
-    const angle = (Math.PI * 2 * i) / particleCount + (Math.random() - 0.5) * 0.35;
-    const distance = 48 + Math.random() * 78;
-    const dx = Math.round(Math.cos(angle) * distance);
-    const dy = Math.round(Math.sin(angle) * distance - 18);
-    const rot = Math.round((Math.random() - 0.5) * 520);
-    const isCircle = i % 3 === 0;
-    const isStarGlyph = (astro || tarot) && i % 2 === 0;
-    const w = isCircle ? 7 : 6 + Math.round(Math.random() * 5);
-    const h = isCircle ? 7 : 4 + Math.round(Math.random() * 4);
-    const dur = 1050 + Math.round(Math.random() * 400);
-    const delay = Math.round(Math.random() * 90);
-    const color = colors[i % colors.length];
-
-    if (isStarGlyph) {
-      piece.classList.add("is-star-glyph");
-      if (tarot) {
-        const tarotGlyphs = ["♦", "♠", "✦"];
-        piece.textContent = tarotGlyphs[(i / 2) % tarotGlyphs.length];
-      } else {
-        piece.textContent = i % 4 === 0 ? "✦" : "★";
-      }
-      piece.style.setProperty("--glyph-size", `${11 + (i % 5)}px`);
-    }
-
-    piece.style.setProperty("--x", `${cx}px`);
-    piece.style.setProperty("--y", `${cy}px`);
-    piece.style.setProperty("--dx", `${dx}px`);
-    piece.style.setProperty("--dy", `${dy}px`);
-    piece.style.setProperty("--rot", `${rot}deg`);
-    piece.style.setProperty("--w", `${w}px`);
-    piece.style.setProperty("--h", `${h}px`);
-    piece.style.setProperty("--r", isCircle ? "50%" : "2px");
-    piece.style.setProperty("--c", color);
-    piece.style.setProperty("--dur", `${dur}ms`);
-    piece.style.setProperty("--delay", `${delay}ms`);
-
-    layer.appendChild(piece);
-  }
-
-  document.body.appendChild(layer);
-  setTimeout(() => {
-    layer.remove();
-  }, 1600);
+  spawnConfettiBurstFx(originEl, listColor, state.theme);
 }
 
-function triggerBigProcrastinationCelebration(originEl) {
-  if (prefersReducedMotion()) return;
-
-  const procrastCard = document.getElementById("procrastination-card");
-  const decisionCard = document.getElementById("decision-card");
-  [procrastCard, decisionCard].forEach((el) => {
-    if (!el) return;
-    el.classList.remove("is-big-celebration");
-    void el.offsetWidth;
-    el.classList.add("is-big-celebration");
-    setTimeout(() => el.classList.remove("is-big-celebration"), 1250);
-  });
-
-  // Multi-wave high-count confetti bursts across origin & center screen
-  const waveOffsets = [
-    { delay: 0, count: 52, spread: 190, el: originEl },
-    { delay: 160, count: 44, spread: 230, el: procrastCard || originEl },
-    { delay: 320, count: 40, spread: 210, el: decisionCard || originEl }
-  ];
-
-  const colors = [
-    PROCRASTINATION_LIST_COLOR,
-    "#eab308",
-    "#10b981",
-    "#6366f1",
-    "#ec4899",
-    "#38bdf8"
-  ];
-
-  waveOffsets.forEach(({ delay, count, spread, el }) => {
-    setTimeout(() => {
-      let cx = window.innerWidth / 2;
-      let cy = window.innerHeight / 2.4;
-      if (el && typeof el.getBoundingClientRect === "function") {
-        const rect = el.getBoundingClientRect();
-        if (rect.width > 0 || rect.height > 0) {
-          cx = rect.left + rect.width / 2;
-          cy = rect.top + rect.height / 2;
-        }
-      }
-
-      const layer = document.createElement("div");
-      layer.className = "confetti-burst-layer";
-      layer.setAttribute("aria-hidden", "true");
-
-      for (let i = 0; i < count; i++) {
-        const piece = document.createElement("span");
-        piece.className = "confetti-piece";
-        const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.45;
-        const distance = 70 + Math.random() * spread;
-        const dx = Math.round(Math.cos(angle) * distance);
-        const dy = Math.round(Math.sin(angle) * distance - 30);
-        const rot = Math.round((Math.random() - 0.5) * 760);
-        const isCircle = i % 3 === 0;
-        const w = isCircle ? 9 : 8 + Math.round(Math.random() * 6);
-        const h = isCircle ? 9 : 5 + Math.round(Math.random() * 5);
-        const dur = 1250 + Math.round(Math.random() * 500);
-        const pDelay = Math.round(Math.random() * 100);
-
-        piece.style.setProperty("--x", `${cx}px`);
-        piece.style.setProperty("--y", `${cy}px`);
-        piece.style.setProperty("--dx", `${dx}px`);
-        piece.style.setProperty("--dy", `${dy}px`);
-        piece.style.setProperty("--rot", `${rot}deg`);
-        piece.style.setProperty("--w", `${w}px`);
-        piece.style.setProperty("--h", `${h}px`);
-        piece.style.setProperty("--r", isCircle ? "50%" : "2px");
-        piece.style.setProperty("--c", colors[i % colors.length]);
-        piece.style.setProperty("--dur", `${dur}ms`);
-        piece.style.setProperty("--delay", `${pDelay}ms`);
-        layer.appendChild(piece);
-      }
-
-      document.body.appendChild(layer);
-      setTimeout(() => layer.remove(), 1900);
-    }, delay);
-  });
-}
-
-let lotteryJackpotTimer = null;
-
-/**
- * Big lottery-style celebration when the hidden 1% procrastination draw hits.
- */
 function triggerLotteryJackpotCelebration() {
-  if (prefersReducedMotion()) return;
-
-  const decisionCard = document.getElementById("decision-card");
-  if (decisionCard) {
-    if (lotteryJackpotTimer) {
-      clearTimeout(lotteryJackpotTimer);
-      lotteryJackpotTimer = null;
-    }
-    decisionCard.classList.remove("is-lottery-jackpot");
-    void decisionCard.offsetWidth;
-    decisionCard.classList.add("is-lottery-jackpot");
-    lotteryJackpotTimer = setTimeout(() => {
-      decisionCard.classList.remove("is-lottery-jackpot");
-      lotteryJackpotTimer = null;
-    }, 2600);
-  }
-
-  const astro = isAstrologyTheme();
-  const tarot = isTarotTheme();
-  const win95 = isWin95Theme();
-
-  const colors = astro
-    ? ["#f5c451", "#c084fc", "#e879f9", "#67e8f9", "#fde047", PROCRASTINATION_LIST_COLOR]
-    : tarot
-      ? ["#d4a24c", "#e11d48", "#f9f1e6", "#b8862d", "#fde047", PROCRASTINATION_LIST_COLOR]
-      : win95
-        ? ["#ffff00", "#00ff00", "#ff0000", "#000080", "#008080", PROCRASTINATION_LIST_COLOR]
-        : ["#f5c451", "#fde047", PROCRASTINATION_LIST_COLOR, "#ec4899", "#10b981", "#38bdf8"];
-
-  const glyphs = astro
-    ? ["🔮", "✨", "★", "✦", "🌠"]
-    : tarot
-      ? ["🃏", "✦", "♦", "♠", "✨"]
-      : win95
-        ? ["🎰", "💾", "★", "🏆", "✨"]
-        : ["🎰", "🪙", "✨", "★", "🎉"];
-
-  const waves = [
-    { delay: 0, count: 64, spread: 240, xRatio: 0.5, yRatio: 0.35, useCard: true },
-    { delay: 140, count: 48, spread: 260, xRatio: 0.25, yRatio: 0.38, useCard: false },
-    { delay: 280, count: 48, spread: 260, xRatio: 0.75, yRatio: 0.38, useCard: false },
-    { delay: 460, count: 56, spread: 300, xRatio: 0.5, yRatio: 0.32, useCard: true }
-  ];
-
-  waves.forEach(({ delay, count, spread, xRatio, yRatio, useCard }) => {
-    setTimeout(() => {
-      let cx = window.innerWidth * xRatio;
-      let cy = window.innerHeight * yRatio;
-      if (useCard && decisionCard && typeof decisionCard.getBoundingClientRect === "function") {
-        const rect = decisionCard.getBoundingClientRect();
-        if (rect.width > 0 || rect.height > 0) {
-          cx = rect.left + rect.width / 2;
-          cy = rect.top + rect.height / 2;
-        }
-      }
-
-      const layer = document.createElement("div");
-      layer.className = "confetti-burst-layer";
-      layer.setAttribute("aria-hidden", "true");
-
-      for (let i = 0; i < count; i++) {
-        const piece = document.createElement("span");
-        piece.className = "confetti-piece";
-        const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.4;
-        const distance = 85 + Math.random() * spread;
-        const dx = Math.round(Math.cos(angle) * distance);
-        const dy = Math.round(Math.sin(angle) * distance - 40);
-        const rot = Math.round((Math.random() - 0.5) * 900);
-        const isCircle = i % 4 === 0;
-        const isGlyph = i % 3 === 0;
-        const w = isCircle ? 9 : 8 + Math.round(Math.random() * 7);
-        const h = isCircle ? 9 : 5 + Math.round(Math.random() * 6);
-        const dur = 1450 + Math.round(Math.random() * 600);
-        const pDelay = Math.round(Math.random() * 120);
-
-        if (isGlyph) {
-          piece.classList.add("is-star-glyph");
-          piece.textContent = glyphs[(i / 3) % glyphs.length];
-          piece.style.setProperty("--glyph-size", `${13 + (i % 6)}px`);
-        }
-
-        piece.style.setProperty("--x", `${cx}px`);
-        piece.style.setProperty("--y", `${cy}px`);
-        piece.style.setProperty("--dx", `${dx}px`);
-        piece.style.setProperty("--dy", `${dy}px`);
-        piece.style.setProperty("--rot", `${rot}deg`);
-        piece.style.setProperty("--w", `${w}px`);
-        piece.style.setProperty("--h", `${h}px`);
-        piece.style.setProperty("--r", isCircle ? "50%" : "2px");
-        piece.style.setProperty("--c", colors[i % colors.length]);
-        piece.style.setProperty("--dur", `${dur}ms`);
-        piece.style.setProperty("--delay", `${pDelay}ms`);
-        layer.appendChild(piece);
-      }
-
-      document.body.appendChild(layer);
-      setTimeout(() => layer.remove(), 2200);
-    }, delay);
-  });
+  triggerLotteryJackpotCelebrationFx(state.theme);
 }
 
 /**
@@ -3533,35 +1995,8 @@ function getStatsSnapshot() {
   return { currentStreak, availableFreezes, weekCount, monthCount };
 }
 
-function triggerStatPillBump(valueElId, bumpClass) {
-  if (prefersReducedMotion()) return;
-  const el = document.getElementById(valueElId);
-  if (!el) return;
-  const pillEl = el.closest(".stat-pill") || el;
-  pillEl.classList.remove("stat-bump-success", "stat-bump-streak", "stat-bump-freeze");
-  void pillEl.offsetWidth;
-  pillEl.classList.add(bumpClass);
-  setTimeout(() => {
-    pillEl.classList.remove(bumpClass);
-  }, 1300);
-}
-
 function animateStatBumps(prevStats) {
-  if (!prevStats || prefersReducedMotion()) return;
-  const nextStats = getStatsSnapshot();
-
-  if (nextStats.currentStreak > prevStats.currentStreak) {
-    triggerStatPillBump("stat-current-streak", "stat-bump-streak");
-  }
-  if (nextStats.availableFreezes > prevStats.availableFreezes) {
-    triggerStatPillBump("stat-pill-freezes", "stat-bump-freeze");
-  }
-  if (nextStats.weekCount > prevStats.weekCount) {
-    triggerStatPillBump("stat-week-count", "stat-bump-success");
-  }
-  if (nextStats.monthCount > prevStats.monthCount) {
-    triggerStatPillBump("stat-month-count", "stat-bump-success");
-  }
+  animateStatBumpsFx(prevStats, getStatsSnapshot());
 }
 
 function triggerDecisionRoll(isReroll = false) {
@@ -3857,822 +2292,41 @@ function logActivityCompletion(item, list, dateStr = getLogicalTodayStr(), origi
   announceFreezeIfEarned(prevStats.availableFreezes);
 }
 
-// Helper: Get Monday of the week containing dateObj
-function getMondayOfWeek(dateObj) {
-  const d = new Date(dateObj.getFullYear(), dateObj.getMonth(), dateObj.getDate());
-  const dayOffset = (d.getDay() + 6) % 7; // Monday = 0 .. Sunday = 6
-  d.setDate(d.getDate() - dayOffset);
-  return d;
+const calendarController = createCalendarController({
+  getState: () => state,
+  getCalView: () => ({ calYear, calMonth, selectedDateStr }),
+  setCalView: (next) => {
+    if (typeof next.calYear === "number") calYear = next.calYear;
+    if (typeof next.calMonth === "number") calMonth = next.calMonth;
+    if (typeof next.selectedDateStr === "string") selectedDateStr = next.selectedDateStr;
+  },
+  computeStreakAndFreezes,
+  getListColor,
+  getStatsSnapshot,
+  animateStatBumps,
+  evaluateTodayDailyStar,
+  saveState,
+  renderAll,
+  openInputModal,
+  openConfirmModal,
+  showToast,
+  recordDeletedIds,
+  clearDeletedIds,
+  logActivityCompletion,
+  spawnConfettiBurst,
+  trackAnalyticsEvent
+});
+
+function closeCalendarDayPopover() {
+  calendarController.closeCalendarDayPopover();
 }
 
-// Helper: Get adjacent YYYY-MM-DD date string (-1 for yesterday, +1 for tomorrow)
-function getAdjacentDateStr(dateStr, offsetDays) {
-  const d = parseLocalDateStr(dateStr);
-  d.setDate(d.getDate() + offsetDays);
-  return toLocalDateStr(d);
-}
-
-// Render Calendar (Supports Monthly Grid, 7-Row Weekly Agenda, Streak Chain, Quick-Log & Daily Notes)
 function renderCalendar() {
-  hideCalendarTooltip();
-
-  const isWeekView = state.calendarView === "week";
-  const monthBtn = document.getElementById("btn-view-month");
-  const weekBtn = document.getElementById("btn-view-week");
-  monthBtn.classList.toggle("active", !isWeekView);
-  monthBtn.setAttribute("aria-pressed", String(!isWeekView));
-  weekBtn.classList.toggle("active", isWeekView);
-  weekBtn.setAttribute("aria-pressed", String(isWeekView));
-
-  const weekdaysHeaderEl = document.querySelector(".calendar-weekdays");
-  if (weekdaysHeaderEl) {
-    weekdaysHeaderEl.classList.toggle("hidden", isWeekView);
-  }
-
-  const gridEl = document.getElementById("calendar-grid");
-  gridEl.classList.toggle("week-view", isWeekView);
-  gridEl.innerHTML = "";
-
-  const logsByDate = new Map();
-  state.logs.forEach((log) => {
-    if (!logsByDate.has(log.date)) logsByDate.set(log.date, []);
-    logsByDate.get(log.date).push(log);
-  });
-
-  const scheduledTasksList = Array.isArray(state.scheduledTasks) ? state.scheduledTasks : [];
-  const todayStr = getLogicalTodayStr();
-  const titleEl = document.getElementById("calendar-period-title");
-  const rerollSummaryEl = document.getElementById("calendar-reroll-summary");
-  const starSummaryEl = document.getElementById("calendar-star-summary");
-  let periodRerollTotal = 0;
-  let periodBronzeStars = 0;
-  let periodSilverStars = 0;
-  let periodGoldStars = 0;
-  const {
-    frozenDates,
-    travelDates,
-    travelBridgeDates,
-    qualifyingSet,
-    streakChainSet,
-    streakDayNumByDate
-  } = computeStreakAndFreezes();
-
-  if (isWeekView) {
-    const selectedObj = parseLocalDateStr(selectedDateStr);
-    const mondayObj = getMondayOfWeek(selectedObj);
-    const sundayObj = new Date(mondayObj.getFullYear(), mondayObj.getMonth(), mondayObj.getDate() + 6);
-
-    const startLabel = `${SHORT_MONTH_NAMES[mondayObj.getMonth()]} ${mondayObj.getDate()}`;
-    const endLabel =
-      mondayObj.getMonth() === sundayObj.getMonth()
-        ? `${sundayObj.getDate()}, ${sundayObj.getFullYear()}`
-        : `${SHORT_MONTH_NAMES[sundayObj.getMonth()]} ${sundayObj.getDate()}, ${sundayObj.getFullYear()}`;
-    titleEl.textContent = `${startLabel} – ${endLabel}`;
-
-    let weekRerollTotal = 0;
-
-    for (let i = 0; i < 7; i++) {
-      const cellDate = new Date(mondayObj.getFullYear(), mondayObj.getMonth(), mondayObj.getDate() + i);
-      const dateStr = toLocalDateStr(cellDate);
-      const dayLogs = logsByDate.get(dateStr) || [];
-      const dayScheduled = scheduledTasksList.filter((t) => shouldShowTaskOnCalendar(t, dateStr));
-      const dayRerolls = Number(state.rerollsByDate[dateStr]) || 0;
-      const { hasGoldStar, hasSilverStar, hasBronzeStar } = getStarStatusForDate(dateStr, dayLogs.length > 0);
-      if (hasGoldStar) periodGoldStars++;
-      else if (hasSilverStar) periodSilverStars++;
-      else if (hasBronzeStar) periodBronzeStars++;
-      const isFrozen = frozenDates.has(dateStr);
-      const isTravelDay = travelDates.has(dateStr);
-      const isStreakDay = qualifyingSet.has(dateStr);
-      const isChainNode = streakChainSet.has(dateStr);
-      const chainPrev = isChainNode && i > 0 && streakChainSet.has(getAdjacentDateStr(dateStr, -1));
-      const chainNext = isChainNode && i < 6 && streakChainSet.has(getAdjacentDateStr(dateStr, 1));
-      const dayNote = (state.dailyNotesByDate && state.dailyNotesByDate[dateStr]) || "";
-      const streakDayNum = streakDayNumByDate.get(dateStr) || 0;
-      weekRerollTotal += dayRerolls;
-
-      const isToday = dateStr === todayStr;
-      const isSelected = dateStr === selectedDateStr;
-
-      const row = document.createElement("div");
-      row.dataset.dateStr = dateStr;
-      row.className = [
-        "week-day-row",
-        dayLogs.length > 0 ? "has-logs" : "",
-        isStreakDay ? "is-streak-day" : "",
-        isFrozen ? "is-frozen" : "",
-        isTravelDay ? "is-travel" : "",
-        chainPrev ? "chain-prev" : "",
-        chainNext ? "chain-next" : "",
-        isToday ? "is-today" : "",
-        isSelected ? "is-selected" : ""
-      ]
-        .filter(Boolean)
-        .join(" ");
-
-      const formattedShortDate = `${SHORT_MONTH_NAMES[cellDate.getMonth()]} ${cellDate.getDate()}`;
-
-      const badgesHtml = [
-        isStreakDay && streakDayNum > 0 ? `<span class="cal-done-tag" title="Qualifying Streak Day #${streakDayNum}">🔥 Day ${streakDayNum}</span>` : "",
-        isFrozen ? `<span class="cal-freeze-tag" title="Streak Freeze automatically used on ${dateStr}">❄️ Freeze</span>` : "",
-        isTravelDay ? `<span class="cal-travel-tag" title="Travel Mode active on ${dateStr} — streak paused &amp; protected">✈️ Travel</span>` : "",
-        hasGoldStar ? `<span class="cal-star-tag" title="Gold Star: All Daily Tasks + Scheduled Tasks + Activity completed on ${dateStr}${isTravelDay ? " (Travel Mode — not added to streak)" : ""}">★</span>` : "",
-        hasSilverStar ? `<span class="cal-star-tag is-silver" title="Silver Star: All Daily & Scheduled Tasks completed on ${dateStr} (no activities logged)">★</span>` : "",
-        hasBronzeStar ? `<span class="cal-star-tag is-bronze" title="Bronze Star: Daily Tasks completed on ${dateStr} (scheduled tasks incomplete)">★</span>` : "",
-        dayRerolls > 0 ? `<span class="cal-reroll-tag" title="${dayRerolls} re-roll${dayRerolls === 1 ? "" : "s"}">🎲 ${dayRerolls}</span>` : ""
-      ]
-        .filter(Boolean)
-        .join("");
-
-      row.innerHTML = `
-        <div class="week-day-main">
-          <div class="week-day-left">
-            ${badgesHtml ? `<div class="week-day-badges">${badgesHtml}</div>` : ""}
-            <div class="week-day-name">
-              <span>${WEEKDAY_NAMES[i]}</span>
-              ${isToday ? `<span class="week-today-pill">Today</span>` : ""}
-            </div>
-            <div class="week-day-date">${formattedShortDate}</div>
-          </div>
-          <div class="week-day-middle">
-            ${
-              dayScheduled.length > 0
-                ? dayScheduled
-                    .map((t) => {
-                      const isDone = isScheduledTaskDoneOnCalendarDate(t, dateStr);
-                      const isOverdue = t.type === "once" && dateStr < todayStr && !isDone;
-                      const chipColor = isDone
-                        ? "var(--success)"
-                        : isOverdue
-                          ? "var(--danger)"
-                          : t.type === "repeat"
-                            ? "var(--accent-secondary, var(--accent-primary))"
-                            : "var(--accent-primary)";
-                      return `<span class="week-activity-chip ${isDone ? "is-done" : ""} ${isOverdue ? "is-overdue" : ""}" style="border-left-color: ${chipColor}">${isDone ? "✓ " : ""}${escapeHtml(t.title)}</span>`;
-                    })
-                    .join("")
-                : isFrozen
-                  ? `<span class="week-empty-label">❄️ Streak protected by Streak Freeze</span>`
-                  : isTravelDay
-                    ? `<span class="week-empty-label">✈️ Travel Mode — streak paused &amp; protected</span>`
-                    : `<span class="week-empty-label">No scheduled tasks</span>`
-            }
-            ${dayNote ? `<div class="week-day-note"><span aria-hidden="true">📝</span> <span>${escapeHtml(dayNote)}</span></div>` : ""}
-          </div>
-        </div>
-      `;
-
-      row.addEventListener("click", (e) => {
-        e._keepCalendarPopover = true;
-        const shouldToggleClose = openCalendarPopoverDate === dateStr;
-        selectedDateStr = dateStr;
-        calYear = cellDate.getFullYear();
-        calMonth = cellDate.getMonth();
-        renderCalendar();
-        renderDayInspector();
-        if ((dayScheduled.length > 0 || dayNote) && !shouldToggleClose) {
-          openCalendarDayPopover(dateStr);
-        } else {
-          closeCalendarDayPopover();
-        }
-      });
-
-      gridEl.appendChild(row);
-    }
-
-    periodRerollTotal = weekRerollTotal;
-  } else {
-    titleEl.textContent = `${MONTH_NAMES[calMonth]} ${calYear}`;
-
-    const firstDayObj = new Date(calYear, calMonth, 1);
-    const startOffset = (firstDayObj.getDay() + 6) % 7;
-    const daysInMonth = new Date(calYear, calMonth + 1, 0).getDate();
-    const daysInPrevMonth = new Date(calYear, calMonth, 0).getDate();
-    const totalCells = Math.ceil((startOffset + daysInMonth) / 7) * 7;
-
-    let monthRerollTotal = 0;
-    const monthPrefix = `${calYear}-${String(calMonth + 1).padStart(2, "0")}`;
-    Object.entries(state.rerollsByDate).forEach(([dStr, count]) => {
-      if (dStr.startsWith(monthPrefix)) {
-        monthRerollTotal += Number(count) || 0;
-      }
-    });
-
-    let monthGoldStars = 0;
-    let monthSilverStars = 0;
-    let monthBronzeStars = 0;
-
-    for (let i = 0; i < totalCells; i++) {
-      let cellYear = calYear;
-      let cellMonth = calMonth;
-      let dayNum = i - startOffset + 1;
-      let isOtherMonth = false;
-
-      if (dayNum < 1) {
-        isOtherMonth = true;
-        cellMonth = calMonth - 1;
-        if (cellMonth < 0) {
-          cellMonth = 11;
-          cellYear--;
-        }
-        dayNum = daysInPrevMonth + dayNum;
-      } else if (dayNum > daysInMonth) {
-        isOtherMonth = true;
-        cellMonth = calMonth + 1;
-        if (cellMonth > 11) {
-          cellMonth = 0;
-          cellYear++;
-        }
-        dayNum = dayNum - daysInMonth;
-      }
-
-      const dateStr = `${cellYear}-${String(cellMonth + 1).padStart(2, "0")}-${String(dayNum).padStart(2, "0")}`;
-      const dayLogs = logsByDate.get(dateStr) || [];
-      const dayScheduled = scheduledTasksList.filter((t) => shouldShowTaskOnCalendar(t, dateStr));
-      const dayRerolls = Number(state.rerollsByDate[dateStr]) || 0;
-      const { hasGoldStar, hasSilverStar, hasBronzeStar } = getStarStatusForDate(dateStr, dayLogs.length > 0);
-      if (!isOtherMonth) {
-        if (hasGoldStar) monthGoldStars++;
-        else if (hasSilverStar) monthSilverStars++;
-        else if (hasBronzeStar) monthBronzeStars++;
-      }
-      const isFrozen = frozenDates.has(dateStr);
-      const isTravelDay = travelDates.has(dateStr);
-      const isStreakDay = qualifyingSet.has(dateStr);
-      const isChainNode = streakChainSet.has(dateStr);
-      const colIndex = i % 7;
-      const prevDateStr = getAdjacentDateStr(dateStr, -1);
-      const nextDateStr = getAdjacentDateStr(dateStr, 1);
-      const chainLeft = isChainNode && colIndex > 0 && streakChainSet.has(prevDateStr);
-      const chainRight = isChainNode && colIndex < 6 && streakChainSet.has(nextDateStr);
-      const chainLeftIsFrozen = chainLeft && (isFrozen || frozenDates.has(prevDateStr));
-      const chainRightIsFrozen = chainRight && (isFrozen || frozenDates.has(nextDateStr));
-      const chainLeftIsTravel =
-        chainLeft && !chainLeftIsFrozen && (travelBridgeDates.has(dateStr) || travelBridgeDates.has(prevDateStr));
-      const chainRightIsTravel =
-        chainRight && !chainRightIsFrozen && (travelBridgeDates.has(dateStr) || travelBridgeDates.has(nextDateStr));
-      const dayNote = (state.dailyNotesByDate && state.dailyNotesByDate[dateStr]) || "";
-      const streakDayNum = streakDayNumByDate.get(dateStr) || 0;
-
-      const cell = createMonthlyDayCell({
-        dayNum,
-        dateStr,
-        todayStr,
-        dayLogs,
-        dayScheduled,
-        dayRerolls,
-        hasGoldStar,
-        hasSilverStar,
-        hasBronzeStar,
-        isFrozen,
-        isTravelDay,
-        isStreakDay,
-        chainLeft,
-        chainRight,
-        chainLeftIsFrozen,
-        chainRightIsFrozen,
-        chainLeftIsTravel,
-        chainRightIsTravel,
-        dayNote,
-        streakDayNum,
-        isOtherMonth,
-        isToday: dateStr === todayStr,
-        isSelected: dateStr === selectedDateStr,
-        maxPills: 2,
-        cellYear,
-        cellMonth
-      });
-      gridEl.appendChild(cell);
-    }
-
-    periodRerollTotal = monthRerollTotal;
-    periodBronzeStars = monthBronzeStars;
-    periodSilverStars = monthSilverStars;
-    periodGoldStars = monthGoldStars;
-  }
-
-  if (rerollSummaryEl) {
-    rerollSummaryEl.textContent = `🎲 ${periodRerollTotal}`;
-    rerollSummaryEl.classList.toggle("badge-reroll", periodRerollTotal > 0);
-    rerollSummaryEl.classList.toggle("hidden", periodRerollTotal === 0);
-  }
-
-  if (starSummaryEl) {
-    starSummaryEl.classList.remove("hidden");
-    starSummaryEl.title = isWeekView
-      ? "Stars earned this week (Bronze / Silver / Gold)"
-      : "Stars earned this month (Bronze / Silver / Gold)";
-  }
-
-  const bronzeCountEl = document.getElementById("cal-month-bronze-count");
-  const silverCountEl = document.getElementById("cal-month-silver-count");
-  const goldCountEl = document.getElementById("cal-month-gold-count");
-  if (bronzeCountEl) bronzeCountEl.textContent = String(periodBronzeStars);
-  if (silverCountEl) silverCountEl.textContent = String(periodSilverStars);
-  if (goldCountEl) goldCountEl.textContent = String(periodGoldStars);
+  calendarController.renderCalendar();
 }
 
-function createMonthlyDayCell({
-  dayNum,
-  dateStr,
-  todayStr,
-  dayLogs,
-  dayScheduled = [],
-  dayRerolls,
-  hasGoldStar,
-  hasSilverStar,
-  hasBronzeStar,
-  isFrozen,
-  isTravelDay = false,
-  isStreakDay,
-  chainLeft,
-  chainRight,
-  chainLeftIsFrozen,
-  chainRightIsFrozen,
-  chainLeftIsTravel = false,
-  chainRightIsTravel = false,
-  dayNote,
-  streakDayNum,
-  isOtherMonth,
-  isToday,
-  isSelected,
-  maxPills = 2,
-  cellYear,
-  cellMonth
-}) {
-  const cell = document.createElement("div");
-  cell.dataset.dateStr = dateStr;
-  cell.className = [
-    "cal-day",
-    dayLogs.length > 0 ? "has-logs" : "",
-    isStreakDay ? "is-streak-day" : "",
-    isFrozen ? "is-frozen" : "",
-    isTravelDay ? "is-travel" : "",
-    chainLeft ? "chain-left" : "",
-    chainRight ? "chain-right" : "",
-    chainLeftIsFrozen ? "chain-left-frozen" : "",
-    chainRightIsFrozen ? "chain-right-frozen" : "",
-    chainLeftIsTravel ? "chain-left-travel" : "",
-    chainRightIsTravel ? "chain-right-travel" : "",
-    isOtherMonth ? "other-month" : "",
-    isToday ? "is-today" : "",
-    isSelected ? "is-selected" : ""
-  ]
-    .filter(Boolean)
-    .join(" ");
-
-  const visiblePills = dayScheduled.slice(0, maxPills);
-  const hiddenPills = dayScheduled.slice(maxPills);
-  const extraCount = hiddenPills.length;
-
-  cell.innerHTML = `
-    <div class="cal-day-header">
-      <span class="cal-day-num">${dayNum}</span>
-      <span class="cal-day-badges">
-        ${dayNote ? `<span class="cal-note-inline" aria-label="Daily note"><svg class="ui-icon" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg></span>` : ""}
-        ${isFrozen ? `<span class="cal-freeze-inline" aria-label="Streak Freeze used">❄️</span>` : ""}
-        ${isTravelDay ? `<span class="cal-travel-inline" aria-label="Travel Mode day">✈️</span>` : ""}
-        ${hasGoldStar ? `<span class="cal-star-inline" aria-label="Gold Star: Daily Tasks, Scheduled Tasks and activity completed">★</span>` : ""}
-        ${hasSilverStar ? `<span class="cal-star-inline is-silver" aria-label="Silver Star: Daily and Scheduled Tasks completed">★</span>` : ""}
-        ${hasBronzeStar ? `<span class="cal-star-inline is-bronze" aria-label="Bronze Star: Daily Tasks completed (scheduled tasks incomplete)">★</span>` : ""}
-        ${dayRerolls > 0 ? `<span class="cal-reroll-inline">🎲${dayRerolls}</span>` : ""}
-      </span>
-    </div>
-    <div class="cal-pills"></div>
-  `;
-
-  // Hover tooltip for the Daily Note indicator (delegated on #calendar-grid)
-  const noteEl = cell.querySelector(".cal-note-inline");
-  if (noteEl && dayNote) {
-    noteEl.dataset.hasTooltip = "1";
-    noteEl._tooltipHtml = `
-      <div class="tooltip-header">Daily Note (${escapeHtml(dateStr)})</div>
-      <div class="tooltip-item"><span>📝</span><span>${escapeHtml(dayNote)}</span></div>
-    `;
-  }
-
-  // Hover tooltip for the Streak Freeze indicator
-  const freezeEl = cell.querySelector(".cal-freeze-inline");
-  if (freezeEl) {
-    freezeEl.dataset.hasTooltip = "1";
-    freezeEl._tooltipHtml = `<div class="tooltip-item"><span>❄️</span><span>Streak Freeze used — streak protected on ${escapeHtml(dateStr)}!</span></div>`;
-  }
-
-  // Hover tooltip for the Travel Mode indicator
-  const travelEl = cell.querySelector(".cal-travel-inline");
-  if (travelEl) {
-    travelEl.dataset.hasTooltip = "1";
-    travelEl._tooltipHtml = `<div class="tooltip-item"><span>✈️</span><span>Travel Mode — streak paused &amp; protected on ${escapeHtml(dateStr)}</span></div>`;
-  }
-
-  // Hover tooltip for the Star indicator (Gold vs Silver vs Bronze)
-  const starEl = cell.querySelector(".cal-star-inline");
-  if (starEl) {
-    let starTooltipHtml = "";
-    if (hasGoldStar) {
-      const streakSuffix = isTravelDay
-        ? " (Travel Mode — not added to streak)"
-        : isStreakDay && streakDayNum > 0
-          ? ` (🔥 Streak Day ${streakDayNum})`
-          : "";
-      starTooltipHtml = `<div class="tooltip-item"><span style="color: var(--star-gold)">★</span><span>Gold Star: All Daily Tasks + Scheduled Tasks + Activity completed on ${escapeHtml(dateStr)}${escapeHtml(streakSuffix)}!</span></div>`;
-    } else if (hasSilverStar) {
-      starTooltipHtml = `<div class="tooltip-item"><span style="color: var(--star-silver)">★</span><span>Silver Star: All Daily &amp; Scheduled Tasks completed on ${escapeHtml(dateStr)} (no activity logged)</span></div>`;
-    } else {
-      starTooltipHtml = `<div class="tooltip-item"><span style="color: var(--star-bronze)">★</span><span>Bronze Star: Daily Tasks completed on ${escapeHtml(dateStr)} (scheduled tasks incomplete)</span></div>`;
-    }
-    starEl.dataset.hasTooltip = "1";
-    starEl._tooltipHtml = starTooltipHtml;
-  }
-
-  // Hover tooltip for the Re-roll indicator
-  const rerollEl = cell.querySelector(".cal-reroll-inline");
-  if (rerollEl) {
-    rerollEl.dataset.hasTooltip = "1";
-    rerollEl._tooltipHtml = `<div class="tooltip-item"><span>🎲</span><span>${dayRerolls} re-roll${dayRerolls === 1 ? "" : "s"} on ${escapeHtml(dateStr)}</span></div>`;
-  }
-
-  const pillsContainer = cell.querySelector(".cal-pills");
-
-  const getScheduledPillMeta = (task) => {
-    const isDone = isScheduledTaskDoneOnCalendarDate(task, dateStr);
-    const isOverdue = task.type === "once" && dateStr < todayStr && !isDone;
-    const pillColor = isDone
-      ? "var(--success)"
-      : isOverdue
-        ? "var(--danger)"
-        : task.type === "repeat"
-          ? "var(--accent-secondary, var(--accent-primary))"
-          : "var(--accent-primary)";
-    const statusLabel = isDone
-      ? "Completed"
-      : isOverdue
-        ? "Overdue"
-        : task.type === "repeat"
-          ? "Repeating task"
-          : "Scheduled task";
-    return { isDone, isOverdue, pillColor, statusLabel };
-  };
-
-  // Render visible scheduled task pills with delegated full-text hover tooltip
-  visiblePills.forEach((task) => {
-    const { isDone, isOverdue, pillColor, statusLabel } = getScheduledPillMeta(task);
-    const pill = document.createElement("div");
-    pill.className = `cal-pill ${isDone ? "is-done" : ""} ${isOverdue ? "is-overdue" : ""}`.trim();
-    pill.style.borderLeftColor = pillColor;
-    pill.textContent = isDone ? `✓ ${task.title}` : task.title;
-    pill.dataset.hasTooltip = "1";
-    pill._tooltipHtml = `
-      <div class="tooltip-item">
-        <span class="color-dot" style="background-color: ${pillColor}"></span>
-        <div>
-          <div>${escapeHtml(task.title)}</div>
-          <div class="tooltip-item-sub">${statusLabel}</div>
-        </div>
-      </div>
-    `;
-    pillsContainer.appendChild(pill);
-  });
-
-  // Render "+N more" with delegated hover tooltip showing the hidden scheduled tasks
-  if (extraCount > 0) {
-    const moreEl = document.createElement("div");
-    moreEl.className = "cal-more";
-    moreEl.textContent = `+${extraCount} more`;
-    moreEl.dataset.hasTooltip = "1";
-    moreEl._tooltipHtml = `
-      <div class="tooltip-header">${extraCount} more on ${escapeHtml(dateStr)}</div>
-      <ul class="tooltip-list">
-        ${hiddenPills
-          .map((task) => {
-            const { isDone, pillColor, statusLabel } = getScheduledPillMeta(task);
-            return `
-          <li class="tooltip-item">
-            <span class="color-dot" style="background-color: ${pillColor}"></span>
-            <div>
-              <div>${isDone ? "✓ " : ""}${escapeHtml(task.title)}</div>
-              <div class="tooltip-item-sub">${statusLabel}</div>
-            </div>
-          </li>
-        `;
-          })
-          .join("")}
-      </ul>
-    `;
-    pillsContainer.appendChild(moreEl);
-  }
-
-  cell.addEventListener("click", (e) => {
-    e._keepCalendarPopover = true;
-    const shouldToggleClose = openCalendarPopoverDate === dateStr;
-    selectedDateStr = dateStr;
-    calYear = cellYear;
-    calMonth = cellMonth;
-    renderCalendar();
-    renderDayInspector();
-    if ((dayScheduled.length > 0 || dayNote) && !shouldToggleClose) {
-      openCalendarDayPopover(dateStr);
-    } else {
-      closeCalendarDayPopover();
-    }
-  });
-
-  return cell;
-}
-
-// Render Selected Date Inspector & Interactive Quick-Log Drawer
 function renderDayInspector() {
-  const todayStr = getLogicalTodayStr();
-  const isFutureDate = selectedDateStr > todayStr;
-  const dateTitleEl = document.getElementById("inspector-date-title");
-  const dateLabelReadable = selectedDateStr === todayStr ? `Today (${selectedDateStr})` : selectedDateStr;
-  dateTitleEl.textContent = dateLabelReadable;
-
-  const toggleQuickLogBtn = document.getElementById("btn-toggle-quick-log");
-  const addScheduledForDateBtn = document.getElementById("btn-add-scheduled-for-date");
-  const quickLogDrawerEl = document.getElementById("quick-log-drawer");
-  if (toggleQuickLogBtn) toggleQuickLogBtn.classList.toggle("hidden", isFutureDate);
-  if (addScheduledForDateBtn) addScheduledForDateBtn.classList.toggle("hidden", !isFutureDate);
-  if (isFutureDate && quickLogDrawerEl) quickLogDrawerEl.classList.add("hidden");
-
-  const quickLogDateLabel = document.getElementById("quick-log-date-label");
-  if (quickLogDateLabel) {
-    quickLogDateLabel.textContent = selectedDateStr === todayStr ? "Today" : selectedDateStr;
-  }
-
-  const dayLogs = state.logs.filter((l) => l.date === selectedDateStr);
-  const completedScheduledForDate = (Array.isArray(state.scheduledTasks) ? state.scheduledTasks : [])
-    .filter((t) => shouldShowTaskOnCalendar(t, selectedDateStr) && isScheduledTaskDoneOnCalendarDate(t, selectedDateStr))
-    .map((t) => {
-      const doneInDate =
-        (t.completedAtByDate &&
-          (t.completedAtByDate[selectedDateStr] ||
-            (t.type === "once" ? Object.values(t.completedAtByDate).find(Boolean) : ""))) ||
-        (t.type === "once" && t.completedDates
-          ? Object.keys(t.completedDates).find((d) => t.completedDates[d])
-          : "") ||
-        selectedDateStr;
-      return { task: t, doneInDate };
-    });
-  const dayRerolls = Number(state.rerollsByDate[selectedDateStr]) || 0;
-  const { scheduledDone, hasGoldStar, hasSilverStar, hasBronzeStar } = getStarStatusForDate(
-    selectedDateStr,
-    dayLogs.length > 0
-  );
-
-  // Completed badge: green when > 0, neutral when 0
-  const totalCompletedCount = dayLogs.length + completedScheduledForDate.length;
-  const countBadgeEl = document.getElementById("inspector-count-badge");
-  countBadgeEl.textContent =
-    totalCompletedCount > 0 ? `✓ ${totalCompletedCount} completed` : "0 completed";
-  countBadgeEl.classList.toggle("badge-success", totalCompletedCount > 0);
-
-  // Re-roll badge: shown with amber highlight when > 0, hidden when 0
-  const rerollBadgeEl = document.getElementById("inspector-reroll-badge");
-  if (rerollBadgeEl) {
-    rerollBadgeEl.textContent = `🎲 ${dayRerolls}`;
-    rerollBadgeEl.classList.toggle("badge-reroll", dayRerolls > 0);
-    rerollBadgeEl.classList.toggle("hidden", dayRerolls === 0);
-  }
-
-  // Star badge (Gold if Daily + Scheduled + Activity, Silver if Daily + Scheduled, Bronze if only Daily)
-  const starBadgeEl = document.getElementById("inspector-star-badge");
-  if (starBadgeEl) {
-    starBadgeEl.classList.toggle("hidden", !hasGoldStar && !hasSilverStar && !hasBronzeStar);
-    starBadgeEl.classList.toggle("badge-star", hasGoldStar);
-    starBadgeEl.classList.toggle("badge-star-silver", hasSilverStar);
-    starBadgeEl.classList.toggle("badge-star-bronze", hasBronzeStar);
-    if (hasGoldStar) {
-      starBadgeEl.textContent = "★ Gold Star";
-      starBadgeEl.title = "All Daily Tasks, Scheduled Tasks + at least 1 Activity were completed on this date!";
-    } else if (hasSilverStar) {
-      starBadgeEl.textContent = "★ Silver Star";
-      starBadgeEl.title = "All Daily Tasks & Scheduled Tasks were completed on this date (no activities logged).";
-    } else if (hasBronzeStar) {
-      starBadgeEl.textContent = "★ Bronze Star";
-      starBadgeEl.title = "All Daily Tasks were completed, but To-Do & Schedule tasks for this date were incomplete.";
-    }
-  }
-
-  // Freeze badge if a Streak Freeze was automatically consumed on this date
-  const { frozenDates, travelDates } = computeStreakAndFreezes();
-  const isFrozen = frozenDates.has(selectedDateStr);
-  const freezeBadgeEl = document.getElementById("inspector-freeze-badge");
-  if (freezeBadgeEl) {
-    freezeBadgeEl.classList.toggle("hidden", !isFrozen);
-  }
-
-  // Travel Mode badge if Travel Mode was active on this date
-  const isTravelDay = travelDates.has(selectedDateStr);
-  const travelBadgeEl = document.getElementById("inspector-travel-badge");
-  if (travelBadgeEl) {
-    travelBadgeEl.classList.toggle("hidden", !isTravelDay);
-  }
-
-  // Daily Note / Highlight input for the selected date
-  if (!state.dailyNotesByDate || typeof state.dailyNotesByDate !== "object") {
-    state.dailyNotesByDate = {};
-  }
-  const currentNote = state.dailyNotesByDate[selectedDateStr] || "";
-  const noteInputEl = document.getElementById("input-daily-note");
-  const clearNoteBtnEl = document.getElementById("btn-clear-daily-note");
-  if (noteInputEl && document.activeElement !== noteInputEl) {
-    noteInputEl.value = currentNote;
-  }
-  if (clearNoteBtnEl) {
-    clearNoteBtnEl.classList.toggle("hidden", !currentNote);
-  }
-
-  const listEl = document.getElementById("day-log-list");
-  listEl.innerHTML = "";
-
-  if (dayLogs.length === 0 && completedScheduledForDate.length === 0) {
-    listEl.innerHTML = isFutureDate
-      ? `<li class="empty-state">No completed activities or tasks for this future date yet. Click <strong>+ Schedule Task</strong> above to add one!</li>`
-      : `<li class="empty-state">No completed activities logged on this date yet. Click <strong>+ Log Activity</strong> above to add one!</li>`;
-  } else {
-    completedScheduledForDate.forEach(({ task, doneInDate }) => {
-      const li = document.createElement("li");
-      li.className = "day-log-item is-scheduled-log";
-      const doneInNoteHtml =
-        doneInDate && doneInDate !== selectedDateStr
-          ? ` <span class="day-log-done-in-note">done in ${escapeHtml(doneInDate)}</span>`
-          : "";
-
-      const scheduleMetaLabel =
-        task.type === "repeat" ? formatScheduledTaskMeta(task, todayStr).label : "Scheduled";
-
-      li.innerHTML = `
-        <div class="day-log-left">
-          <span class="color-dot" style="background-color: var(--success)"></span>
-          <div>
-            <div><strong>${escapeHtml(task.title)}</strong>${doneInNoteHtml}</div>
-            <div class="day-log-meta">To-Do &amp; Schedule • ${escapeHtml(scheduleMetaLabel)}</div>
-          </div>
-        </div>
-        <button type="button" class="btn-icon danger" title="Unmark scheduled task">${ICON_TRASH_SVG}</button>
-      `;
-
-      li.querySelector("button").addEventListener("click", () => {
-        if (task.type === "once") {
-          task.completedDates = {};
-          task.completedAtByDate = {};
-        } else {
-          if (task.completedDates) delete task.completedDates[selectedDateStr];
-          if (task.completedAtByDate) delete task.completedAtByDate[selectedDateStr];
-        }
-        evaluateTodayDailyStar(false);
-        saveState();
-        renderAll();
-      });
-
-      listEl.appendChild(li);
-    });
-
-    dayLogs.forEach((log) => {
-      const li = document.createElement("li");
-      li.className = "day-log-item";
-      const timeLabel = log.timestamp
-        ? new Date(log.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-        : "";
-
-      li.innerHTML = `
-        <div class="day-log-left">
-          <span class="color-dot" style="background-color: ${getListColor(log.listId, log.color || PALETTE[0])}"></span>
-          <div>
-            <div><strong>${escapeHtml(log.itemTitle)}</strong></div>
-            <div class="day-log-meta">${escapeHtml(log.listName || "Custom")} ${timeLabel ? `• ${timeLabel}` : ""}</div>
-          </div>
-        </div>
-        <button type="button" class="btn-icon danger" title="Remove log entry">${ICON_TRASH_SVG}</button>
-      `;
-
-      li.querySelector("button").addEventListener("click", () => {
-        const logSnapshot = { ...log };
-        recordDeletedIds(log.id);
-        state.logs = state.logs.filter((l) => l.id !== log.id);
-
-        let unmarkedDailyTaskId = null;
-        let recheckedItemId = null;
-        if (log.date === todayStr) {
-          const hasRemainingTodayLog = state.logs.some(
-            (l) => l.date === todayStr && l.itemId === log.itemId
-          );
-          if (!hasRemainingTodayLog) {
-            const linkedDailyTask = findDailyTaskForActivity({ id: log.itemId });
-            if (linkedDailyTask && linkedDailyTask.doneToday) {
-              linkedDailyTask.doneToday = false;
-              unmarkedDailyTaskId = linkedDailyTask.id;
-            }
-            state.lists.forEach((l) => {
-              (l.items || []).forEach((it) => {
-                if (it.id === log.itemId && !it.checked) {
-                  it.checked = true;
-                  recheckedItemId = it.id;
-                }
-              });
-            });
-          }
-          evaluateTodayDailyStar(false);
-        }
-
-        saveState();
-        renderAll();
-        showToast(`Removed "${log.itemTitle}" from ${log.date}`, {
-          actionLabel: "Undo",
-          onAction: () => {
-            clearDeletedIds(logSnapshot.id);
-            if (!state.logs.some((l) => l.id === logSnapshot.id)) {
-              state.logs.push(logSnapshot);
-            }
-            if (unmarkedDailyTaskId) {
-              const taskToRestore = state.dailyTasks.find((t) => t.id === unmarkedDailyTaskId);
-              if (taskToRestore) taskToRestore.doneToday = true;
-            }
-            if (recheckedItemId && logSnapshot.date === getLogicalTodayStr()) {
-              state.lists.forEach((l) => {
-                (l.items || []).forEach((it) => {
-                  if (it.id === recheckedItemId) it.checked = false;
-                });
-              });
-            }
-            if (logSnapshot.date === getLogicalTodayStr()) {
-              evaluateTodayDailyStar(false);
-            }
-            saveState();
-            renderAll();
-          }
-        });
-      });
-
-      listEl.appendChild(li);
-    });
-  }
-
-  // Render Quick-Log Drawer Filter Tabs & One-Click Activity Chips
-  const filterTabsEl = document.getElementById("quick-log-filter-tabs");
-  const chipsEl = document.getElementById("quick-log-chips");
-  filterTabsEl.innerHTML = "";
-  chipsEl.innerHTML = "";
-
-  if (
-    quickLogFilterListId !== "ALL" &&
-    !state.lists.some((l) => l.id === quickLogFilterListId)
-  ) {
-    quickLogFilterListId = "ALL";
-  }
-
-  const allBtn = document.createElement("button");
-  allBtn.type = "button";
-  allBtn.className = `quick-log-filter-btn ${quickLogFilterListId === "ALL" ? "active" : ""}`;
-  allBtn.textContent = "All Lists";
-  allBtn.addEventListener("click", () => {
-    quickLogFilterListId = "ALL";
-    renderDayInspector();
-  });
-  filterTabsEl.appendChild(allBtn);
-
-  state.lists.forEach((list) => {
-    const tabBtn = document.createElement("button");
-    tabBtn.type = "button";
-    tabBtn.className = `quick-log-filter-btn ${quickLogFilterListId === list.id ? "active" : ""}`;
-    tabBtn.textContent = list.name;
-    tabBtn.addEventListener("click", () => {
-      quickLogFilterListId = list.id;
-      renderDayInspector();
-    });
-    filterTabsEl.appendChild(tabBtn);
-  });
-
-  const targetLists =
-    quickLogFilterListId === "ALL"
-      ? state.lists
-      : state.lists.filter((l) => l.id === quickLogFilterListId);
-
-  let chipCount = 0;
-  targetLists.forEach((list) => {
-    const listColor = sanitizeHexColor(list.color, PALETTE[0]);
-    list.items.forEach((item) => {
-      chipCount++;
-      const chip = document.createElement("button");
-      chip.type = "button";
-      chip.className = "quick-log-chip";
-      chip.title = `Log "${item.title}" (${list.name}) to ${selectedDateStr}`;
-      chip.innerHTML = `
-        <span class="color-dot" style="background-color: ${listColor}"></span>
-        <span>${escapeHtml(item.title)}</span>
-        <span class="quick-log-chip-plus">+</span>
-      `;
-      chip.addEventListener("click", () => {
-        logActivityCompletion(item, list, selectedDateStr, chip);
-      });
-      chipsEl.appendChild(chip);
-    });
-  });
-
-  if (chipCount === 0) {
-    chipsEl.innerHTML = `<span class="text-muted small">No activities in this list.</span>`;
-  }
+  calendarController.renderDayInspector();
 }
 
 // Compute Streaks, Streak Freezes, Weekly/Monthly Stats & Top Activities
@@ -4849,15 +2503,6 @@ function renderStatsAndInsights() {
     `;
     topContainer.appendChild(row);
   });
-}
-
-function escapeHtml(str) {
-  return String(str)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
 }
 
 function renderCollapsibleCards() {
@@ -5090,34 +2735,8 @@ function bindDelegatedListContainers() {
   document.getElementById("hero-list-switcher")?.addEventListener("click", handleHeroSwitcherClick);
   document.getElementById("active-reroll-list-switcher")?.addEventListener("click", handleHeroSwitcherClick);
 
-  // 0c. Delegated Calendar Hover Tooltips
-  const calGridEl = document.getElementById("calendar-grid");
-  if (calGridEl) {
-    let activeTooltipEl = null;
-    calGridEl.addEventListener("mouseover", (e) => {
-      const target = e.target.closest("[data-has-tooltip]");
-      if (target === activeTooltipEl) return;
-      activeTooltipEl = target;
-      if (target && target._tooltipHtml) {
-        showCalendarTooltip(target._tooltipHtml, e);
-      } else {
-        hideCalendarTooltip();
-      }
-    });
-    calGridEl.addEventListener("mousemove", (e) => {
-      if (activeTooltipEl) {
-        positionCalendarTooltip(e);
-      }
-    });
-    calGridEl.addEventListener("mouseout", (e) => {
-      if (!activeTooltipEl) return;
-      const related = e.relatedTarget;
-      if (!related || !activeTooltipEl.contains(related)) {
-        activeTooltipEl = null;
-        hideCalendarTooltip();
-      }
-    });
-  }
+  // 0c. Delegated Calendar Hover Tooltips & Day Popover
+  calendarController.bindCalendarEvents();
 
   // 1. Activity Pool List
   const activityListEl = document.getElementById("activity-list");
@@ -5712,15 +3331,7 @@ function initEvents() {
         const nextTheme = normalizeTheme(opt.dataset.themeValue);
         if (nextTheme !== state.theme) {
           state.theme = nextTheme;
-          if (state.theme === "astrology") {
-            astrologyHeroPromptIndex = Math.floor(Math.random() * 3);
-          } else if (state.theme === "tarot") {
-            tarotHeroPromptIndex = Math.floor(Math.random() * TAROT_HERO_PROMPTS.length);
-          } else if (state.theme === "win95") {
-            win95HeroPromptIndex = Math.floor(Math.random() * WIN95_HERO_PROMPTS.length);
-          } else if (state.theme === "satc") {
-            satcHeroPromptIndex = Math.floor(Math.random() * SATC_HERO_PROMPTS.length);
-          }
+          randomizeThemeHeroPrompt(state.theme);
           saveState();
           applyTheme(true);
           renderDecisionCard();
@@ -5928,7 +3539,7 @@ function initEvents() {
     }
     if (
       !e._keepCalendarPopover &&
-      openCalendarPopoverDate &&
+      calendarController.getOpenCalendarPopoverDate() &&
       !e.target.closest("#cal-day-popover") &&
       !e.target.closest("#calendar-grid .cal-day") &&
       !e.target.closest("#calendar-grid .week-day-row")
@@ -5936,111 +3547,6 @@ function initEvents() {
       closeCalendarDayPopover();
     }
   });
-
-  // Calendar Day Popover (complete/unmark scheduled tasks directly from calendar)
-  const calDayPopoverEl = document.getElementById("cal-day-popover");
-  if (calDayPopoverEl) {
-    calDayPopoverEl.addEventListener("click", (e) => {
-      if (e.target.closest(".cal-popover-close-btn")) {
-        closeCalendarDayPopover();
-        return;
-      }
-      e._keepCalendarPopover = true;
-
-      if (e.target.closest(".cal-popover-edit-note-btn")) {
-        const dateStr = calDayPopoverEl.dataset.dateStr;
-        if (!dateStr) return;
-        const currentNote = (state.dailyNotesByDate && state.dailyNotesByDate[dateStr]) || "";
-        openInputModal({
-          title: "Edit Note",
-          label: `Note for ${dateStr}`,
-          initialValue: currentNote,
-          placeholder: "Add a daily highlight or note...",
-          maxLength: 120,
-          onSave: (newNote) => {
-            if (!state.dailyNotesByDate || typeof state.dailyNotesByDate !== "object") {
-              state.dailyNotesByDate = {};
-            }
-            state.dailyNotesByDate[dateStr] = newNote;
-            clearDeletedIds(`note_${dateStr}`);
-            saveState();
-            renderCalendar();
-            renderDayInspector();
-            openCalendarDayPopover(dateStr);
-            showToast(`📝 Updated note for ${dateStr}`);
-          }
-        });
-        return;
-      }
-
-      if (e.target.closest(".cal-popover-delete-note-btn")) {
-        const dateStr = calDayPopoverEl.dataset.dateStr;
-        if (!dateStr) return;
-        openConfirmModal(
-          "Delete Note",
-          `Are you sure you want to delete the note for ${dateStr}?`,
-          () => {
-            if (state.dailyNotesByDate && state.dailyNotesByDate[dateStr]) {
-              delete state.dailyNotesByDate[dateStr];
-              recordDeletedIds(`note_${dateStr}`);
-              saveState();
-              renderCalendar();
-              renderDayInspector();
-              openCalendarDayPopover(dateStr);
-              showToast(`Deleted note for ${dateStr}`);
-            }
-          }
-        );
-        return;
-      }
-
-      const toggleBtn = e.target.closest(".cal-popover-toggle-btn");
-      if (!toggleBtn) return;
-      const itemEl = toggleBtn.closest(".cal-popover-item");
-      const dateStr = calDayPopoverEl.dataset.dateStr;
-      if (!itemEl || !dateStr) return;
-
-      const tasks = Array.isArray(state.scheduledTasks) ? state.scheduledTasks : [];
-      const task = tasks.find((t) => t.id === itemEl.dataset.schedId);
-      if (!task) return;
-
-      const prevStats = getStatsSnapshot();
-      const currentToday = getLogicalTodayStr();
-      if (!task.completedDates || typeof task.completedDates !== "object") {
-        task.completedDates = {};
-      }
-      if (!task.completedAtByDate || typeof task.completedAtByDate !== "object") {
-        task.completedAtByDate = {};
-      }
-      const currentlyDone = isScheduledTaskDoneOnCalendarDate(task, dateStr);
-      let markedDoneNow = false;
-      if (currentlyDone) {
-        if (task.type === "once") {
-          task.completedDates = {};
-          task.completedAtByDate = {};
-        } else {
-          delete task.completedDates[dateStr];
-          delete task.completedAtByDate[dateStr];
-        }
-      } else {
-        task.completedDates[dateStr] = true;
-        task.completedAtByDate[dateStr] = currentToday;
-        markedDoneNow = true;
-        spawnConfettiBurst(toggleBtn, "#eab308");
-      }
-
-      evaluateTodayDailyStar(false);
-      saveState();
-      if (markedDoneNow) {
-        trackAnalyticsEvent("todo_completed", {
-          is_scheduled_ahead: dateStr > getLogicalTodayStr()
-        });
-      }
-      renderAll();
-      animateStatBumps(prevStats);
-      openCalendarDayPopover(dateStr);
-    });
-  }
 
   // Interactive Hero Candidate Chips (click to exclude from roll with Undo)
   const heroCandidatePillsEl = document.getElementById("hero-candidate-pills");
@@ -6451,6 +3957,10 @@ function initEvents() {
         existing.type = type;
         if (type === "once") {
           existing.dueDate = dueDate;
+          if (prevType !== "once") {
+            existing.completedDates = {};
+            existing.completedAtByDate = {};
+          }
           delete existing.repeatRule;
           delete existing.ruleEffectiveFrom;
           delete existing.ruleHistory;
@@ -6836,7 +4346,7 @@ function initEvents() {
       }
     }
 
-    if (openCalendarPopoverDate) {
+    if (calendarController.getOpenCalendarPopoverDate()) {
       e.preventDefault();
       closeCalendarDayPopover();
       return;
@@ -7186,6 +4696,11 @@ async function checkForAppUpdates() {
       const coreAssets = [
         "./index.html",
         "./styles.css",
+        "./defaults.js",
+        "./logic.js",
+        "./themes.js",
+        "./effects.js",
+        "./calendar.js",
         "./app.js",
         "./firebase-sync.js",
         "./firebase-social.js",
@@ -7205,9 +4720,18 @@ async function checkForAppUpdates() {
         })
       );
 
+      const appCacheNames = (await caches.keys()).filter((name) =>
+        name.startsWith(SW_CACHE_PREFIX)
+      );
+      const appCaches = await Promise.all(appCacheNames.map((name) => caches.open(name)));
+
       let hasAssetChanges = false;
       for (const { url, text } of fetched) {
-        const cached = await caches.match(url);
+        let cached = null;
+        for (const cache of appCaches) {
+          cached = await cache.match(url);
+          if (cached) break;
+        }
         if (!cached || (await cached.text()) !== text) {
           hasAssetChanges = true;
           break;
@@ -7219,11 +4743,9 @@ async function checkForAppUpdates() {
         return;
       }
 
-      const cacheNames = await caches.keys();
-      if (cacheNames.length > 0) {
+      if (appCaches.length > 0) {
         await Promise.all(
-          cacheNames.map(async (cacheName) => {
-            const cache = await caches.open(cacheName);
+          appCaches.map(async (cache) => {
             await Promise.all(
               fetched.map(async ({ url, res }) => {
                 await cache.put(url, res.clone());
@@ -7414,12 +4936,30 @@ window.DecideForMeApp = {
     selectedDateStr = getLogicalTodayStr();
     renderAll();
   },
-  resetToDefaultState: () => {
+  resetToDefaultState: ({ uid = null, clearGuest = false } = {}) => {
     resetTransientUiState();
-    localStorage.removeItem(getStorageKeyForScope());
+    const scopeToRemove = uid ? normalizeStorageScope(`uid_${uid}`) : getActiveStorageScope();
+    if (scopeToRemove !== "guest" || clearGuest) {
+      localStorage.removeItem(getStorageKeyForScope(scopeToRemove));
+    }
     localStorage.setItem(ACTIVE_SCOPE_KEY, "guest");
-    localStorage.removeItem(getStorageKeyForScope("guest"));
-    state = createDefaultState();
+    if (clearGuest) {
+      localStorage.removeItem(getStorageKeyForScope("guest"));
+      state = createDefaultState();
+    } else {
+      const guestRaw = localStorage.getItem(getStorageKeyForScope("guest"));
+      if (guestRaw) {
+        try {
+          state = normalizeLoadedState(JSON.parse(guestRaw));
+        } catch {
+          state = createDefaultState();
+        }
+      } else {
+        state = createDefaultState();
+      }
+    }
+    state.lists.forEach(syncListColorReferences);
+    checkAndPerformDailyReset(false, { skipCloud: true });
     const logicalToday = getLogicalTodayDate();
     calYear = logicalToday.getFullYear();
     calMonth = logicalToday.getMonth();
@@ -7432,7 +4972,7 @@ window.DecideForMeApp = {
 };
 
 // Initialize App
-document.addEventListener("DOMContentLoaded", () => {
+function bootApp() {
   checkAndPerformDailyReset(false, { skipCloud: true });
   initEvents();
   initPwa();
@@ -7456,4 +4996,10 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("btn-friends-close")?.addEventListener("click", () => {
     document.getElementById("modal-friends")?.classList.add("hidden");
   });
-});
+}
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", bootApp);
+} else {
+  bootApp();
+}

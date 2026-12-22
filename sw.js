@@ -2,12 +2,17 @@
  * DecideForMe — Offline-First Service Worker
  */
 
-const CACHE_NAME = "decide-for-me-pwa-v98";
-const FIREBASE_SDK_CACHE = "decide-for-me-firebase-sdk-v1";
+const CACHE_NAME = "decide-for-me-pwa-v100";
+const FIREBASE_SDK_CACHE = "decide-for-me-firebase-sdk-v2";
 const PRECACHE_ASSETS = [
   "./",
   "./index.html",
   "./styles.css",
+  "./defaults.js",
+  "./logic.js",
+  "./themes.js",
+  "./effects.js",
+  "./calendar.js",
   "./app.js",
   "./firebase-sync.js",
   "./firebase-social.js",
@@ -79,37 +84,40 @@ self.addEventListener("fetch", (event) => {
   const matchOptions = request.mode === "navigate" ? { ignoreSearch: true } : undefined;
 
   event.respondWith(
-    caches.match(request, matchOptions).then((cachedResponse) => {
-      const networkFetch = fetch(request)
-        .then((networkResponse) => {
-          if (
-            networkResponse &&
-            networkResponse.status === 200 &&
-            networkResponse.type === "basic"
-          ) {
-            const responseClone = networkResponse.clone();
-            const cacheKey = request.mode === "navigate" ? "./index.html" : request;
-            caches.open(CACHE_NAME).then((cache) => {
-              cache.put(cacheKey, responseClone);
-            });
-          }
-          return networkResponse;
-        })
-        .catch(() => {
-          if (request.mode === "navigate") {
-            return caches.match("./index.html").then(
-              (fallback) => fallback || new Response("Offline", { status: 503, statusText: "Offline" })
-            );
-          }
-          return cachedResponse || new Response("", { status: 503, statusText: "Offline" });
-        });
+    caches.open(CACHE_NAME).then((cache) =>
+      cache.match(request, matchOptions).then((cachedResponse) => {
+        const networkFetch = fetch(request)
+          .then((networkResponse) => {
+            if (
+              networkResponse &&
+              networkResponse.status === 200 &&
+              networkResponse.type === "basic"
+            ) {
+              if (request.mode === "navigate") {
+                cache.put("./index.html", networkResponse.clone());
+                cache.put("./", networkResponse.clone());
+              } else {
+                cache.put(request, networkResponse.clone());
+              }
+            }
+            return networkResponse;
+          })
+          .catch(() => {
+            if (request.mode === "navigate") {
+              return cache.match("./index.html").then(
+                (fallback) => fallback || new Response("Offline", { status: 503, statusText: "Offline" })
+              );
+            }
+            return cachedResponse || new Response("", { status: 503, statusText: "Offline" });
+          });
 
-      if (cachedResponse) {
-        event.waitUntil(networkFetch.catch(() => {}));
-        return cachedResponse;
-      }
+        if (cachedResponse) {
+          event.waitUntil(networkFetch.catch(() => {}));
+          return cachedResponse;
+        }
 
-      return networkFetch;
-    })
+        return networkFetch;
+      })
+    )
   );
 });

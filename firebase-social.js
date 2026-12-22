@@ -16,180 +16,7 @@ import {
   onSnapshot,
   serverTimestamp
 } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
-
-const THEME_NUDGE_PRESETS = {
-  dark: {
-    none: [
-      "{name} says: DON'T GIVE UP!! Keep swinging! 💪",
-      "{name} yells: KEEP TRYING!! You've got this! 🔥",
-      "{name} says: NO QUITTING ALLOWED!! Keep pushing! 🚀",
-      "{name} says: YOU CAN DO THIS!! Keep going! ✨",
-      "{name} yells: ONE SMALL STEP!! Get on the board! ⚡",
-      "{name} says: TODAY'S NOT OVER!! Go grab a win! 💥"
-    ],
-    bronze: [
-      "{name} says: Bronze Star! ★ Don't stop now, keep going! 💪",
-      "{name} yells: YOU CAN DO THIS!! Bronze is just warm-up! 🔥",
-      "{name} says: Bronze Star! ★ No quitting — keep pushing! 🚀",
-      "{name} says: Bronze Star! ★ Keep the engine running! 💥",
-      "{name} says: Bronze Star! ★ On the board — keep climbing! ⚡",
-      "{name} yells: MOMENTUM UNLOCKED!! Bronze is only round one! 💥"
-    ],
-    silver: [
-      "{name} says: Silver Star! ★ Don't give up now, keep pushing! 💪",
-      "{name} yells: SILVER STAR!! ★ YOU CAN DO THIS — keep going! 🔥",
-      "{name} says: Silver Star! ★ No coasting — stay locked in! 🚀",
-      "{name} says: SILVER STAR?! ★ Keep grinding, don't quit! ⚡",
-      "{name} says: Silver Star! ★ So close to gold — finish strong! 🔥",
-      "{name} yells: SILVER STAR?! ★ One more push, don't blink! 💥"
-    ],
-    gold: [
-      "{name} says: LET'S FUCKING GO!! GOLD STAR!! ⭐ 🔥",
-      "{name} is celebrating your Gold Star! ⭐ YOU DID THAT!! 💪",
-      "{name} saw your Gold Star! ⭐ UNSTOPPABLE!! 🏆",
-      "{name} says: GOLD STAR BABY!! ⭐ 🚀",
-      "{name} says: GOLD STAR?! BEAST MODE!! ★ 💪",
-      "{name} says: ABSOLUTE LEGEND!! GOLD STAR!! ⭐ 🏆",
-      "{name} yells: GOLD STAR LOCKED IN!! PURE FIRE!! ⭐ 💥"
-    ]
-  },
-  astrology: {
-    none: [
-      "{name} says: Mercury's in Gatorade, NOT you — DON'T GIVE UP! 🔮",
-      "{name} says: Your birth chart says KEEP TRYING!! ✨",
-      "{name} yells: Blame the moon if you want, just DON'T QUIT! 🌙",
-      "{name} says: The cosmos demands you KEEP PUSHING!! 🚀",
-      "{name} says: Your rising sign didn't raise a quitter — GO! ✨",
-      "{name} yells: Retrograde who?! Make your own luck today! 🔮"
-    ],
-    bronze: [
-      "{name} says: Bronze Star! ★ Rising sign energy — keep going! 🔮",
-      "{name} yells: YOU CAN DO THIS!! Bronze is just the first house! ✨",
-      "{name} says: Bronze Star! ★ No cosmic quitting now! 🌙",
-      "{name} says: Bronze Star! ★ The stars say keep pushing! 💫",
-      "{name} says: Bronze Star! ★ First spark lit — let it orbit! 💫",
-      "{name} yells: BRONZE STAR!! ★ The planets are rooting for you! 🌙"
-    ],
-    silver: [
-      "{name} says: Silver Star! ★ Big Leo energy — don't stop now! 🦁",
-      "{name} yells: SILVER STAR!! ★ Keep going, universe is watching! 🔮",
-      "{name} says: Silver Star! ★ No retrograde excuses — keep pushing! 🚀",
-      "{name} says: SILVER STAR?! ★ Stay aligned, don't quit! ⚡",
-      "{name} says: Silver Star! ★ Almost a full moon — keep glowing! 🌙",
-      "{name} yells: SILVER STAR?! ★ Big celestial momentum right now! ✨"
-    ],
-    gold: [
-      "{name} says: LET'S FUCKING GO!! FULL MOON GOLD STAR!! ⭐ 🔮",
-      "{name} saw your Gold Star! ⭐ COSMIC BEAST MODE!! ✨",
-      "{name} says: GOLD STAR BABY!! ⭐ WRITTEN IN THE STARS!! 🚀",
-      "{name} is celebrating your Gold Star! ⭐ PURE MAIN-CHARACTER ORBIT!! 🏆",
-      "{name} says: GOLD STAR!! ★ TOTAL ECLIPSE ENERGY!! ⭐ 🌙",
-      "{name} yells: FIVE-STAR NATAL CHART!! GOLD STAR!! ⭐ 💫"
-    ]
-  },
-  tarot: {
-    none: [
-      "{name} drew The Fool for you: KEEP TRYING anyway!! 🃏",
-      "{name} says: Reversed Tower vibes? DON'T GIVE UP!! 💪",
-      "{name} yells: Flip the next card — NO QUITTING ALLOWED!! 🔥",
-      "{name} says: Fate says KEEP SWINGING!! You've got this! ✨",
-      "{name} says: Shuffle and try again — your luck turns NOW! 🃏",
-      "{name} yells: The Magician says stop waiting and start! ✨"
-    ],
-    bronze: [
-      "{name} says: Bronze Star! ★ Just card one — keep drawing! 🃏",
-      "{name} yells: YOU CAN DO THIS!! Bronze is only the Minor Arcana! 🔥",
-      "{name} says: Bronze Star! ★ Don't fold now, keep going! 💪",
-      "{name} says: Bronze Star! ★ Keep pulling cards! ✨",
-      "{name} says: Bronze Star! ★ The draw is live — keep dealing! 🃏",
-      "{name} yells: BRONZE STAR!! ★ Page energy today, King tomorrow! ⚔️"
-    ],
-    silver: [
-      "{name} says: Silver Star! ★ Major Arcana energy — keep pushing! 🃏",
-      "{name} yells: SILVER STAR!! ★ YOU CAN DO THIS — don't quit! 🔥",
-      "{name} says: Silver Star! ★ The Chariot says keep rolling! 🚀",
-      "{name} says: SILVER STAR?! ★ Stay in the deck, keep going! ⚡",
-      "{name} says: Silver Star! ★ The Star card is glowing — keep going! ✨",
-      "{name} yells: SILVER STAR?! ★ One card from a full spread! 🔥"
-    ],
-    gold: [
-      "{name} says: LET'S FUCKING GO!! THE SUN CARD!! GOLD STAR!! ⭐ 🃏",
-      "{name} saw your Gold Star! ⭐ STRAIGHT MAJOR ARCANA BEAST MODE!! 💪",
-      "{name} says: GOLD STAR BABY!! ⭐ DESTINY UNLOCKED!! 🏆",
-      "{name} is celebrating your Gold Star! ⭐ UNSTOPPABLE!! 🔥",
-      "{name} says: GOLD STAR!! ★ THE WORLD CARD ENERGY!! ⭐ 🃏",
-      "{name} yells: ALL CARDS UPRIGHT!! LEGENDARY GOLD STAR!! ⭐ ✨"
-    ]
-  },
-  win95: {
-    none: [
-      "{name} says: TaskManager.exe says DON'T GIVE UP!! 🖥️",
-      "{name} yells: Not responding? KEEP TRYING!! 💾",
-      "{name} says: Don't Ctrl+Alt+Del your day — KEEP PUSHING! 💪",
-      "{name} says: Reboot and KEEP SWINGING!! You've got this! ⚡",
-      "{name} says: Press F5 on your day — YOU'VE GOT THIS!! 🖥️",
-      "{name} yells: Clippy says: 'Looks like you're due for a win!' 💾"
-    ],
-    bronze: [
-      "{name} says: Bronze Star! ★ Dial-up speed, but keep going! 🖥️",
-      "{name} yells: YOU CAN DO THIS!! Bronze is just booting up! 💾",
-      "{name} says: Bronze Star! ★ Don't hit Cancel — keep pushing! 🚀",
-      "{name} says: Bronze Star! ★ 25% loaded, don't quit now! ⏳",
-      "{name} says: Bronze Star! ★ Startup sound played — keep loading! 🔊",
-      "{name} yells: BRONZE STAR!! ★ Installing momentum.exe... ⚡"
-    ],
-    silver: [
-      "{name} says: Silver Star! ★ Pentium II energy — keep pushing! 🖥️",
-      "{name} yells: SILVER STAR!! ★ YOU CAN DO THIS — no blue screens! 💪",
-      "{name} says: Silver Star! ★ Keep defragging, don't quit! ⚡",
-      "{name} says: SILVER STAR?! ★ Stay plugged in and keep going! 🔥",
-      "{name} says: Silver Star! ★ 75% complete — don't unplug now! 💾",
-      "{name} yells: SILVER STAR?! ★ Turbo button ON — finish strong! ⚡"
-    ],
-    gold: [
-      "{name} says: LET'S FUCKING GO!! GOLD STAR.EXE!! ⭐ 🖥️",
-      "{name} saw your Gold Star! ⭐ ZERO CRASHES, PURE BEAST MODE!! 💾",
-      "{name} says: GOLD STAR BABY!! ⭐ MAX RAM ENERGY!! 🚀",
-      "{name} is celebrating your Gold Star! ⭐ UNSTOPPABLE!! 🏆",
-      "{name} says: GOLD STAR!! ★ 100% COMPLETE, NO ERRORS!! ⭐ 🖥️",
-      "{name} yells: HIGH SCORE IN PINBALL ENERGY!! GOLD STAR!! ⭐ 🏆"
-    ]
-  },
-  satc: {
-    none: [
-      "{name} says: Big would ghost, YOU DON'T GIVE UP!! 👠",
-      "{name} yells: Put the Cosmo down and KEEP TRYING!! 🍸",
-      "{name} says: And just like that... KEEP PUSHING!! ✨",
-      "{name} says: Fabulous people DON'T QUIT!! Keep swinging! 💅",
-      "{name} says: Text yourself 'I got this' and GO!! 📱",
-      "{name} yells: Main characters don't skip the plot — MOVE! 👠"
-    ],
-    bronze: [
-      "{name} says: Bronze Star! ★ Cute shoes, now keep walking! 👠",
-      "{name} yells: YOU CAN DO THIS!! Bronze is just brunch! 🥂",
-      "{name} says: Bronze Star! ★ Don't stop before the afterparty! 💅",
-      "{name} says: Bronze Star! ★ Keep strutting, no quitting! ✨",
-      "{name} says: Bronze Star! ★ Coffee in hand, heels on — keep going! ☕",
-      "{name} yells: BRONZE STAR!! ★ Season one energy, darling! 💋"
-    ],
-    silver: [
-      "{name} says: Silver Star! ★ Serving main-character grit — keep going! 👠",
-      "{name} yells: SILVER STAR!! ★ YOU CAN DO THIS — keep pushing! 🍸",
-      "{name} says: Silver Star! ★ Don't settle now, stay locked in! 💅",
-      "{name} says: SILVER STAR?! ★ Keep strutting, don't quit! ⚡",
-      "{name} says: Silver Star! ★ Almost front-row fabulous — push! 💅",
-      "{name} yells: SILVER STAR?! ★ Don't stop before the headline! ✨"
-    ],
-    gold: [
-      "{name} says: LET'S FUCKING GO!! GOLD STAR, DARLING!! ⭐ 👠",
-      "{name} saw your Gold Star! ⭐ PURE MANOLO BEAST MODE!! 🍸",
-      "{name} says: GOLD STAR BABY!! ⭐ ICONIC!! 🏆",
-      "{name} is celebrating your Gold Star! ⭐ UNSTOPPABLE!! 💅",
-      "{name} says: GOLD STAR!! ★ FRONT PAGE OF VOGUE ENERGY!! ⭐ 💋",
-      "{name} yells: GOLD STAR, HONEY!! ★ ROUND OF COSMOS!! ⭐ 🍸"
-    ]
-  }
-};
+import { THEME_NUDGE_PRESETS } from "./themes.js";
 
 let db = null;
 let currentUser = null;
@@ -838,14 +665,27 @@ export async function syncDailyStarStatus(summary) {
   }
 }
 
-export async function cleanupSocialAccountData(uid) {
-  if (!db || !uid) return;
+export function clearSocialLocalCache(uid) {
+  if (!uid) return;
   writeCachedSocialProfile(uid, null);
   try {
     localStorage.removeItem(lastStarSyncStorageKey(uid));
+    localStorage.removeItem(handledNudgesKey(uid));
+    const sentPrefix = `decideForMe_nudgeSent_${uid}_`;
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(sentPrefix)) {
+        localStorage.removeItem(k);
+      }
+    }
   } catch {
     // Ignore storage errors
   }
+}
+
+export async function cleanupSocialAccountData(uid) {
+  if (!db || !uid) return;
+  clearSocialLocalCache(uid);
   try {
     const codeSnap = await getDocs(
       query(collection(db, "friendCodes"), where("uid", "==", uid))
