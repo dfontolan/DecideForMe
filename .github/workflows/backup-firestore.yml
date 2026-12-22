@@ -1,0 +1,52 @@
+name: Backup Firestore
+
+on:
+  schedule:
+    # Runs daily at 03:00 UTC (1 hour before cleanup-guests.yml)
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+    inputs:
+      retention_days:
+        description: "Artifact retention in days (1-90)"
+        required: false
+        default: "30"
+        type: string
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: scripts/package.json
+
+      - name: Install script dependencies
+        working-directory: scripts
+        run: npm install --no-audit --no-fund
+
+      - name: Export encrypted Firestore backup
+        id: export
+        working-directory: scripts
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+        run: |
+          STAMP=$(date -u +"%Y-%m-%d_%H%M%S")
+          OUT_FILE="/tmp/decideforme-backup-${STAMP}.json.gz.enc"
+          node backup-firestore.mjs --require-encryption --out "${OUT_FILE}"
+          echo "file=${OUT_FILE}" >> "$GITHUB_OUTPUT"
+          echo "name=decideforme-backup-${STAMP}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload encrypted backup artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.export.outputs.name }}
+          path: ${{ steps.export.outputs.file }}
+          retention-days: ${{ inputs.retention_days || 30 }}
+          if-no-files-found: error
