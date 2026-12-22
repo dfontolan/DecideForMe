@@ -804,6 +804,10 @@ function isSatcTheme() {
   return state.theme === "satc";
 }
 
+function isChristmasTheme() {
+  return state.theme === "christmas";
+}
+
 function getThemeQuip(decision) {
   return getThemeQuipForTheme(state.theme, decision);
 }
@@ -1308,7 +1312,9 @@ function renderDecisionCard() {
             ? `🃏 ${quipText}`
             : isWin95Theme()
               ? `💾 ${quipText}`
-              : `✨ ${quipText}`;
+              : isChristmasTheme()
+                ? `🎄 ${quipText}`
+                : `✨ ${quipText}`;
         quipEl.classList.remove("hidden");
       } else {
         quipEl.textContent = "";
@@ -1330,7 +1336,9 @@ function renderDecisionCard() {
             ? "🃏 Card Fulfilled!"
             : isWin95Theme()
               ? "💾 Task Logged!"
-              : "✓ Completed & Logged!";
+              : isChristmasTheme()
+                ? "🎄 Gift Unwrapped & Logged!"
+                : "✓ Completed & Logged!";
         badgeChosenEl.classList.add("is-win-logged");
       }
       if (completeChosenBtn) {
@@ -1350,7 +1358,9 @@ function renderDecisionCard() {
               ? "🃏 1% Fated Jackpot!"
               : isWin95Theme()
                 ? "🎰 1% System Jackpot!"
-                : "🎰 1% Lottery Jackpot!";
+                : isChristmasTheme()
+                  ? "🎅 1% Christmas Miracle!"
+                  : "🎰 1% Lottery Jackpot!";
         } else {
           badgeChosenEl.textContent = isAstrologyTheme()
             ? "🌟 Cosmic Decree"
@@ -1358,7 +1368,9 @@ function renderDecisionCard() {
               ? "🃏 Drawn Card"
               : isWin95Theme()
                 ? "💾 Selected.exe"
-                : "✨ Chosen Activity";
+                : isChristmasTheme()
+                  ? "🎁 Picked From the Tree"
+                  : "✨ Chosen Activity";
         }
         badgeChosenEl.classList.remove("is-win-logged");
       }
@@ -1371,7 +1383,9 @@ function renderDecisionCard() {
               ? `🎉 Banish the Shadow!`
               : isWin95Theme()
                 ? `🗑️ Empty from Recycle Bin!`
-                : `🎉 Mark Done!`;
+                : isChristmasTheme()
+                  ? `🎁 Clear from Naughty List!`
+                  : `🎉 Mark Done!`;
         } else {
           completeChosenBtn.innerHTML = isAstrologyTheme()
             ? `✨ Fulfill Prophecy &amp; Log`
@@ -1379,7 +1393,9 @@ function renderDecisionCard() {
               ? `✨ Honor the Card &amp; Log`
               : isWin95Theme()
                 ? `✓ OK — Complete &amp; Log`
-                : `✓ Mark Complete &amp; Log`;
+                : isChristmasTheme()
+                  ? `🎄 Complete &amp; Log`
+                  : `✓ Mark Complete &amp; Log`;
         }
       }
     }
@@ -1408,7 +1424,9 @@ function renderDecisionCard() {
           ? "🃏 Drawn Card"
           : isWin95Theme()
             ? "💾 Selected.exe"
-            : "✨ Chosen Activity";
+            : isChristmasTheme()
+              ? "🎁 Picked From the Tree"
+              : "✨ Chosen Activity";
       badgeChosenEl.classList.remove("is-win-logged");
     }
     if (completeChosenBtn) {
@@ -1419,7 +1437,9 @@ function renderDecisionCard() {
           ? `✨ Honor the Card &amp; Log`
           : isWin95Theme()
             ? `✓ OK — Complete &amp; Log`
-            : `✓ Mark Complete &amp; Log`;
+            : isChristmasTheme()
+              ? `🎄 Complete &amp; Log`
+              : `✓ Mark Complete &amp; Log`;
     }
     idleEl.classList.remove("hidden");
     rollingEl.classList.add("hidden");

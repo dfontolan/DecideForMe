@@ -126,6 +126,26 @@ export const SATC_QUIPS = [
   "Big finally committed to something—and it's you doing this right now."
 ];
 
+export const CHRISTMAS_HERO_PROMPTS = [
+  "What's waiting under the tree next?",
+  "Check your list twice. What should we do?",
+  "Hot cocoa's ready—what's on the card today?",
+  "Ready to unwrap your next activity?",
+  "Which gift tag has your name on it?",
+  "Sleigh bells say it's time to pick something fun."
+];
+
+export const CHRISTMAS_QUIPS = [
+  "Santa checked the list twice—this one's marked Nice.",
+  "Hot cocoa tastes way better after you knock this out.",
+  "Minty, merry, and officially next on your list.",
+  "Even the elves paused wrapping to cheer you on.",
+  "Wrapped with a peppermint bow—no peeking, just go!",
+  "Dasher, Dancer, and Prancer all voted for this one.",
+  "A little holly-jolly momentum goes a long way.",
+  "Mrs. Claus approves. Put the cookies down and start!"
+];
+
 export const DARK_PROCRASTINATION_JACKPOT_QUIPS = [
   "🎰 JACKPOT! You beat 99-to-1 odds! Congratulations on your incredible luck—your grand prize is doing the thing you've been avoiding.",
   "🎉 1% LOTTERY WINNER! Out of all the fun things you could've rolled, you hit the rarest ticket in the house. Time to tackle what you didn't want to do!",
@@ -158,6 +178,13 @@ export const SATC_PROCRASTINATION_JACKPOT_QUIPS = [
   "📝 1% POST-IT JACKPOT! 'I'm sorry. I can't. Don't hate me—you rolled the one task you've been avoiding.'",
   "🍸 1% RARE TWIST! You beat 100-to-1 odds—consider this your sign to finally cross off what you've been putting off.",
   "✨ 1% COLUMN PLOT TWIST! Lucky you—today's grand prize is conquering the errand you kept leaving for later."
+];
+
+export const CHRISTMAS_PROCRASTINATION_JACKPOT_QUIPS = [
+  "🎅 1% CHRISTMAS MIRACLE! You beat 99-to-1 odds—and Santa left the task you've been dodging right inside your stocking!",
+  "🪨 1% LUMP-OF-COAL JACKPOT! Lucky you—the North Pole drew your rarest card. Time to cross off the Naughty List!",
+  "🎁 1% SECRET SANTA SURPRISE! Out of every gift under the tree, you unwrapped the one you kept pushing to next week.",
+  "🎄 1% HOLIDAY LOTTERY! Rudolph's nose just flashed red—your grand prize is finally knocking out the task you've been avoiding!"
 ];
 
 export const THEME_NUDGE_PRESETS = {
@@ -331,6 +358,40 @@ export const THEME_NUDGE_PRESETS = {
       "{name} says: GOLD STAR!! ★ FRONT PAGE OF VOGUE ENERGY!! ⭐ 💋",
       "{name} yells: GOLD STAR, HONEY!! ★ ROUND OF COSMOS!! ⭐ 🍸"
     ]
+  },
+  christmas: {
+    none: [
+      "{name} says: Don't end up on the Naughty List — KEEP GOING!! 🎄",
+      "{name} yells: Jingle all the way to ONE small win!! 🔔",
+      "{name} says: Hot cocoa can wait — YOU'VE GOT THIS!! ☕",
+      "{name} says: Santa believes in you!! Keep swinging! 🎅",
+      "{name} yells: Dash, don't stall — unwrap your first win! 🎁",
+      "{name} says: Today's not wrapped yet — go make it merry! ✨"
+    ],
+    bronze: [
+      "{name} says: Bronze Star! ★ First ornament on the tree! 🎄",
+      "{name} yells: YOU CAN DO THIS!! Bronze is just the bow! 🎀",
+      "{name} says: Bronze Star! ★ Keep the sleigh moving! 🛷",
+      "{name} says: Bronze Star! ★ Nice List energy — keep going! 📜",
+      "{name} says: Bronze Star! ★ Peppermint pace unlocked! 🍬",
+      "{name} yells: BRONZE STAR!! ★ The elves are cheering! 🎁"
+    ],
+    silver: [
+      "{name} says: Silver Star! ★ Tinsel-level momentum — keep going! ✨",
+      "{name} yells: SILVER STAR!! ★ So close to the tree topper! ⭐",
+      "{name} says: Silver Star! ★ Silver bells ringing — don't stop! 🔔",
+      "{name} says: SILVER STAR?! ★ Stay cozy, stay locked in! 🎄",
+      "{name} says: Silver Star! ★ One more push till Christmas morning! 🎁",
+      "{name} yells: SILVER STAR?! ★ Almost top of the Nice List! 📜"
+    ],
+    gold: [
+      "{name} says: LET'S FUCKING GO!! TREE-TOPPER GOLD STAR!! ⭐ 🎄",
+      "{name} saw your Gold Star! ⭐ PURE HOLIDAY MAGIC!! 🎅",
+      "{name} says: GOLD STAR BABY!! ⭐ BEST GIFT ALL SEASON!! 🎁",
+      "{name} is celebrating your Gold Star! ⭐ UNSTOPPABLE!! 🔔",
+      "{name} says: GOLD STAR!! ★ #1 ON THE NICE LIST!! ⭐ 📜",
+      "{name} yells: CHRISTMAS MIRACLE!! GOLD STAR!! ⭐ ✨"
+    ]
   }
 };
 
@@ -338,6 +399,7 @@ let astrologyHeroPromptIndex = Math.floor(Math.random() * 3);
 let tarotHeroPromptIndex = Math.floor(Math.random() * TAROT_HERO_PROMPTS.length);
 let win95HeroPromptIndex = Math.floor(Math.random() * WIN95_HERO_PROMPTS.length);
 let satcHeroPromptIndex = Math.floor(Math.random() * SATC_HERO_PROMPTS.length);
+let christmasHeroPromptIndex = Math.floor(Math.random() * CHRISTMAS_HERO_PROMPTS.length);
 let lastAppliedTheme = null;
 
 function getAstrologyHeroTitle() {
@@ -358,6 +420,10 @@ function getSatcHeroTitle() {
   return SATC_HERO_PROMPTS[satcHeroPromptIndex % SATC_HERO_PROMPTS.length];
 }
 
+function getChristmasHeroTitle() {
+  return CHRISTMAS_HERO_PROMPTS[christmasHeroPromptIndex % CHRISTMAS_HERO_PROMPTS.length];
+}
+
 export function randomizeThemeHeroPrompt(theme) {
   if (theme === "astrology") {
     astrologyHeroPromptIndex = Math.floor(Math.random() * 3);
@@ -367,6 +433,8 @@ export function randomizeThemeHeroPrompt(theme) {
     win95HeroPromptIndex = Math.floor(Math.random() * WIN95_HERO_PROMPTS.length);
   } else if (theme === "satc") {
     satcHeroPromptIndex = Math.floor(Math.random() * SATC_HERO_PROMPTS.length);
+  } else if (theme === "christmas") {
+    christmasHeroPromptIndex = Math.floor(Math.random() * CHRISTMAS_HERO_PROMPTS.length);
   }
 }
 
@@ -385,6 +453,7 @@ export function getProcrastinationJackpotQuip(theme, decision) {
   if (theme === "tarot") return pickSeededQuip(decision, TAROT_PROCRASTINATION_JACKPOT_QUIPS);
   if (theme === "win95") return pickSeededQuip(decision, WIN95_PROCRASTINATION_JACKPOT_QUIPS);
   if (theme === "satc") return pickSeededQuip(decision, SATC_PROCRASTINATION_JACKPOT_QUIPS);
+  if (theme === "christmas") return pickSeededQuip(decision, CHRISTMAS_PROCRASTINATION_JACKPOT_QUIPS);
   return pickSeededQuip(decision, DARK_PROCRASTINATION_JACKPOT_QUIPS);
 }
 
@@ -396,6 +465,7 @@ export function getThemeQuip(theme, decision) {
   if (theme === "tarot") return pickSeededQuip(decision, TAROT_QUIPS);
   if (theme === "win95") return pickSeededQuip(decision, WIN95_QUIPS);
   if (theme === "satc") return pickSeededQuip(decision, SATC_QUIPS);
+  if (theme === "christmas") return pickSeededQuip(decision, CHRISTMAS_QUIPS);
   return "";
 }
 
@@ -404,6 +474,7 @@ export function applyThemeCopy(theme) {
   const tarot = theme === "tarot";
   const win95 = theme === "win95";
   const satc = theme === "satc";
+  const christmas = theme === "christmas";
 
   const brandSubtitle = document.querySelector(".brand-subtitle");
   if (brandSubtitle) {
@@ -415,7 +486,9 @@ export function applyThemeCopy(theme) {
           ? "DecideForMe.exe — Check what you're up for, and click Run."
           : satc
             ? "I couldn't help but wonder... what should we do today?"
-            : "Check what you're up for, and roll the dice.";
+            : christmas
+              ? "Check your list twice, and unwrap what's next."
+              : "Check what you're up for, and roll the dice.";
   }
 
   const heroIdleTitle = document.getElementById("hero-idle-title");
@@ -428,12 +501,24 @@ export function applyThemeCopy(theme) {
           ? getWin95HeroTitle()
           : satc
             ? getSatcHeroTitle()
-            : "What should we do next?";
+            : christmas
+              ? getChristmasHeroTitle()
+              : "What should we do next?";
   }
 
   const decideDiceIcon = document.getElementById("decide-dice-icon");
   if (decideDiceIcon) {
-    decideDiceIcon.textContent = astro ? "🔮" : tarot ? "🃏" : win95 ? "💾" : satc ? "🍸" : "🎲";
+    decideDiceIcon.textContent = astro
+      ? "🔮"
+      : tarot
+        ? "🃏"
+        : win95
+          ? "💾"
+          : satc
+            ? "🍸"
+            : christmas
+              ? "🎁"
+              : "🎲";
   }
 
   const decideLabel = document.getElementById("btn-decide-label");
@@ -446,12 +531,24 @@ export function applyThemeCopy(theme) {
           ? "Run Decide.exe"
           : satc
             ? "Pick My Next Move!"
-            : "Decide For Me!";
+            : christmas
+              ? "Unwrap Next Activity!"
+              : "Decide For Me!";
   }
 
   const rollingDiceIcon = document.getElementById("rolling-dice-icon");
   if (rollingDiceIcon) {
-    rollingDiceIcon.textContent = astro ? "🔮" : tarot ? "🃏" : win95 ? "⌛" : satc ? "🍸" : "🎲";
+    rollingDiceIcon.textContent = astro
+      ? "🔮"
+      : tarot
+        ? "🃏"
+        : win95
+          ? "⌛"
+          : satc
+            ? "🍸"
+            : christmas
+              ? "🎄"
+              : "🎲";
   }
 
   const rollingLabelText = document.getElementById("rolling-label-text");
@@ -464,7 +561,9 @@ export function applyThemeCopy(theme) {
           ? "Searching C:\\ACTIVITIES\\POOL..."
           : satc
             ? "Checking the city's agenda..."
-            : "Rolling your checked pool...";
+            : christmas
+              ? "Checking Santa's list twice..."
+              : "Rolling your checked pool...";
   }
 
   const rerollLabel = document.getElementById("btn-reroll-label");
@@ -477,16 +576,18 @@ export function applyThemeCopy(theme) {
           ? "🎲 Retry (Re-roll)"
           : satc
             ? "🍸 Re-roll"
-            : "🎲 Re-roll";
+            : christmas
+              ? "🎄 Shake the Snow Globe (Re-roll)"
+              : "🎲 Re-roll";
   }
 
   const sectionLabels = [
-    ["section-label-activity-lists", "✨ Sacred Scrolls", "🃏 The Deck", "📁 Activity Lists", "👠 Activity Lists", "Activity Lists"],
-    ["section-label-daily-tasks", "🕯️ Daily Rituals", "🕯️ Daily Spread", "📋 Daily Checklist", "🍸 Daily Checklist", "Daily Checklist"],
-    ["section-label-scheduled-tasks", "📜 To-Do & Schedule", "📜 To-Do & Schedule", "🗓️ To-Do & Schedule", "📅 To-Do & Schedule", "To-Do & Schedule"],
-    ["section-label-procrastination", "🕳️ The Void (Procrastination)", "🌑 Reversed Cards (Procrastination)", "🗑️ Recycle Bin (Procrastination)", "💅 Procrastination List", "Procrastination List"]
+    ["section-label-activity-lists", "✨ Sacred Scrolls", "🃏 The Deck", "📁 Activity Lists", "👠 Activity Lists", "🎁 Activity Lists", "Activity Lists"],
+    ["section-label-daily-tasks", "🕯️ Daily Rituals", "🕯️ Daily Spread", "📋 Daily Checklist", "🍸 Daily Checklist", "🕯️ Advent Checklist", "Daily Checklist"],
+    ["section-label-scheduled-tasks", "📜 To-Do & Schedule", "📜 To-Do & Schedule", "🗓️ To-Do & Schedule", "📅 To-Do & Schedule", "📜 Nice List & Schedule", "To-Do & Schedule"],
+    ["section-label-procrastination", "🕳️ The Void (Procrastination)", "🌑 Reversed Cards (Procrastination)", "🗑️ Recycle Bin (Procrastination)", "💅 Procrastination List", "🪨 Naughty List (Procrastination)", "Procrastination List"]
   ];
-  sectionLabels.forEach(([id, astroText, tarotText, win95Text, satcText, darkText]) => {
+  sectionLabels.forEach(([id, astroText, tarotText, win95Text, satcText, christmasText, darkText]) => {
     const el = document.getElementById(id);
     if (el) {
       el.textContent = astro
@@ -497,7 +598,9 @@ export function applyThemeCopy(theme) {
             ? win95Text
             : satc
               ? satcText
-              : darkText;
+              : christmas
+                ? christmasText
+                : darkText;
     }
   });
 }
@@ -518,7 +621,9 @@ export function applyTheme(theme, force = false) {
           ? { icon: "🖥️", label: "Windows 95", metaColor: "#008080" }
           : normalized === "satc"
             ? { icon: "👠", label: "Sex and the City", metaColor: "#fbf7f4" }
-            : { icon: "🌙", label: "Dark Theme", metaColor: "#0f1117" };
+            : normalized === "christmas"
+              ? { icon: "🎄", label: "Christmas Theme", metaColor: "#143d2c" }
+              : { icon: "🌙", label: "Dark Theme", metaColor: "#0f1117" };
   const icon = document.getElementById("theme-icon");
   if (icon) {
     icon.textContent = currentThemeMeta.icon;

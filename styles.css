@@ -447,6 +447,243 @@
   color: #92400e;
 }
 
+/* Christmas Theme — Retro Candy Cane / Nostalgic Holiday */
+[data-theme="christmas"] {
+  --bg-page: #143d2c;
+  --bg-card: #fdf6ea;
+  --bg-card-elevated: #fffaf2;
+  --bg-input: #f4ead8;
+  --bg-hover: #efe2cb;
+  --border-color: #d5c2a3;
+  --border-subtle: #e5d5bc;
+
+  --text-primary: #1e241b;
+  --text-secondary: #3f3529;
+  --text-muted: #6c5b48;
+
+  --accent-primary: #b91c2b;
+  --accent-primary-hover: #991522;
+  --accent-primary-ink: #ffffff;
+  --accent-glow: rgba(185, 28, 43, 0.16);
+
+  --success: #166534;
+  --success-hover: #14532d;
+  --success-ink: #ffffff;
+  --success-bg: rgba(22, 101, 52, 0.13);
+
+  --warning: #a16207;
+  --warning-bg: rgba(202, 138, 4, 0.15);
+  --star-gold: #9a6500;
+  --star-bg: rgba(217, 155, 28, 0.18);
+  --star-silver: #475569;
+  --star-silver-bg: rgba(100, 116, 139, 0.14);
+  --star-bronze: #9a4a08;
+  --star-bronze-bg: rgba(180, 83, 9, 0.14);
+  --freeze-cyan: #0369a1;
+  --freeze-bg: rgba(2, 132, 199, 0.13);
+  --travel-accent: #6d28d9;
+  --travel-bg: rgba(109, 40, 217, 0.12);
+  --danger: #be123c;
+  --danger-hover: #9f1239;
+  --danger-ink: #ffffff;
+  --danger-bg: rgba(190, 18, 60, 0.11);
+
+  --shadow-card:
+    0 8px 24px -6px rgba(9, 28, 20, 0.32),
+    inset 0 1px 0 rgba(255, 250, 242, 0.65);
+}
+
+/* Warm Candlelight Vignette & Gentle Falling Snow (Christmas Theme) */
+[data-theme="christmas"] body::before,
+[data-theme="christmas"] body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+}
+
+[data-theme="christmas"] body::before {
+  background:
+    radial-gradient(ellipse 65% 45% at 14% 8%, rgba(217, 155, 28, 0.14), transparent 70%),
+    radial-gradient(ellipse 60% 45% at 88% 12%, rgba(185, 28, 43, 0.14), transparent 70%),
+    radial-gradient(ellipse 70% 50% at 50% 100%, rgba(7, 25, 18, 0.42), transparent 72%);
+}
+
+[data-theme="christmas"] body::after {
+  background-image:
+    radial-gradient(2.2px 2.2px at 10% 12%, rgba(253, 246, 234, 0.65), transparent 60%),
+    radial-gradient(1.6px 1.6px at 26% 34%, rgba(253, 246, 234, 0.5), transparent 60%),
+    radial-gradient(2.6px 2.6px at 42% 8%, rgba(253, 246, 234, 0.55), transparent 60%),
+    radial-gradient(1.8px 1.8px at 58% 48%, rgba(253, 246, 234, 0.45), transparent 60%),
+    radial-gradient(2.2px 2.2px at 74% 22%, rgba(253, 246, 234, 0.6), transparent 60%),
+    radial-gradient(1.5px 1.5px at 88% 62%, rgba(253, 246, 234, 0.45), transparent 60%),
+    radial-gradient(2px 2px at 18% 76%, rgba(253, 246, 234, 0.5), transparent 60%),
+    radial-gradient(2.4px 2.4px at 66% 84%, rgba(253, 246, 234, 0.52), transparent 60%),
+    radial-gradient(1.8px 1.8px at 92% 16%, rgba(253, 246, 234, 0.5), transparent 60%);
+  background-size: 320px 320px;
+  animation: christmasSnowfall 22s linear infinite;
+}
+
+@keyframes christmasSnowfall {
+  0% {
+    background-position: 0 0;
+  }
+  100% {
+    background-position: 80px 320px;
+  }
+}
+
+[data-theme="christmas"] .app-shell {
+  position: relative;
+  z-index: 1;
+}
+
+/* Outer Chrome Over Holly-Green Backdrop */
+[data-theme="christmas"] .app-header {
+  border-bottom: none;
+  padding-bottom: 24px;
+  background-image: repeating-linear-gradient(
+    -45deg,
+    #b91c2b,
+    #b91c2b 9px,
+    #fdf6ea 9px,
+    #fdf6ea 17px,
+    #166534 17px,
+    #166534 24px,
+    #fdf6ea 24px,
+    #fdf6ea 32px
+  );
+  background-size: 100% 5px;
+  background-repeat: no-repeat;
+  background-position: bottom left;
+}
+
+[data-theme="christmas"] .brand h1 {
+  color: #fdf6ea;
+  text-shadow: 0 1px 2px rgba(7, 25, 18, 0.45);
+}
+
+[data-theme="christmas"] .brand-subtitle {
+  color: #dde7dc;
+}
+
+[data-theme="christmas"] .app-footer {
+  border-top-color: rgba(253, 246, 234, 0.2);
+}
+
+[data-theme="christmas"] .session-expired-banner,
+[data-theme="christmas"] .travel-mode-banner {
+  background: #fdf6ea;
+  color: #1e241b;
+  border-color: #d5c2a3;
+  box-shadow: var(--shadow-card);
+}
+
+/* Nostalgic Holiday Typography */
+[data-theme="christmas"] .brand h1,
+[data-theme="christmas"] .hero-title,
+[data-theme="christmas"] .chosen-title,
+[data-theme="christmas"] .badge-chosen {
+  font-family: Georgia, "Palatino Linotype", "Book Antiqua", Palatino, serif;
+  letter-spacing: 0.01em;
+}
+
+/* Candy-Cane Ribbon Accent on Hero Decision Card & Modals */
+[data-theme="christmas"] .decision-card,
+[data-theme="christmas"] .modal-card {
+  background:
+    repeating-linear-gradient(
+      -45deg,
+      #b91c2b,
+      #b91c2b 8px,
+      #fdf6ea 8px,
+      #fdf6ea 16px,
+      #166534 16px,
+      #166534 22px,
+      #fdf6ea 22px,
+      #fdf6ea 30px
+    )
+      top left / 100% 6px no-repeat,
+    var(--bg-card);
+  border-color: #c8ad7f;
+}
+
+[data-theme="christmas"] .decision-card {
+  padding-top: 26px;
+  box-shadow:
+    0 12px 30px -8px rgba(7, 25, 18, 0.42),
+    0 0 0 1px rgba(217, 155, 28, 0.25);
+}
+
+[data-theme="christmas"] .modal-card {
+  padding-top: 28px;
+}
+
+/* Vintage Candy-Cane Crimson CTA */
+[data-theme="christmas"] .btn-decide {
+  background: linear-gradient(135deg, #991522 0%, #c81e3a 100%);
+  color: #ffffff;
+  font-weight: 700;
+  border: 1px solid rgba(253, 246, 234, 0.35);
+  box-shadow: 0 6px 18px rgba(153, 21, 34, 0.32);
+}
+
+[data-theme="christmas"] .btn-decide:hover:not(:disabled) {
+  filter: brightness(1.07);
+}
+
+[data-theme="christmas"] .theme-quip {
+  background: rgba(22, 101, 52, 0.09);
+  border-color: rgba(22, 101, 52, 0.3);
+  color: #14532d;
+}
+
+[data-theme="christmas"] .toast {
+  background: #fffaf2;
+  color: #1e241b;
+  border-color: #c8ad7f;
+  box-shadow: 0 10px 26px rgba(9, 28, 20, 0.28);
+}
+
+[data-theme="christmas"] .mobile-bottom-nav {
+  background: rgba(253, 246, 234, 0.96);
+  border-top-color: #d5c2a3;
+}
+
+[data-theme="christmas"] .weight-badge[data-weight="2"],
+[data-theme="christmas"] .hero-chip-weight[data-weight="2"] {
+  color: #1d4ed8;
+  background: rgba(29, 78, 216, 0.12);
+}
+
+[data-theme="christmas"] .weight-badge[data-weight="4"],
+[data-theme="christmas"] .hero-chip-weight[data-weight="4"] {
+  color: #9a3412;
+  background: rgba(154, 52, 18, 0.12);
+}
+
+[data-theme="christmas"] .decision-card.is-jackpot-active .badge-chosen {
+  color: #7c4a00;
+}
+
+[data-theme="christmas"] .btn-settings-toggle,
+[data-theme="christmas"] .btn-friends-toggle,
+[data-theme="christmas"] .theme-picker-btn,
+[data-theme="christmas"] .account-menu-wrap .btn-account-toggle {
+  background: #fdf6ea;
+  color: #1e241b;
+  border-color: #d5c2a3;
+}
+
+[data-theme="christmas"] .btn-settings-toggle:hover:not(:disabled),
+[data-theme="christmas"] .btn-friends-toggle:hover:not(:disabled),
+[data-theme="christmas"] .theme-picker-btn:hover:not(:disabled),
+[data-theme="christmas"] .account-menu-wrap .btn-account-toggle:hover:not(:disabled) {
+  background: #fffaf2;
+  border-color: #c8ad7f;
+}
+
 [data-theme="win95"] {
   --bg-page: #008080;
   --bg-card: #c0c0c0;
@@ -1506,6 +1743,12 @@ body {
   background: linear-gradient(135deg, rgba(214, 51, 108, 0.12), rgba(212, 168, 83, 0.16));
   border-color: rgba(214, 51, 108, 0.45);
   color: #8c1d45;
+}
+
+[data-theme="christmas"] .theme-quip.is-jackpot-quip {
+  background: linear-gradient(135deg, rgba(185, 28, 43, 0.11), rgba(217, 155, 28, 0.18));
+  border-color: rgba(185, 28, 43, 0.42);
+  color: #7f121e;
 }
 
 @keyframes lotteryJackpotPulse {
@@ -5826,6 +6069,7 @@ body {
 @media (prefers-reduced-motion: reduce) {
   [data-theme="astrology"] body::after,
   [data-theme="tarot"] body::after,
+  [data-theme="christmas"] body::after,
   [data-theme="tarot"] .decision-card.has-active-choice #decision-active {
     animation: none;
   }

@@ -49,7 +49,7 @@ export const WEEKDAY_NAMES = [
 export const TEMPLATE_VERSION = 5;
 export const TOMBSTONE_TTL_MS = 60 * 24 * 60 * 60 * 1000;
 export const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
-export const VALID_THEMES = ["dark", "astrology", "tarot", "win95", "satc"];
+export const VALID_THEMES = ["dark", "astrology", "tarot", "win95", "satc", "christmas"];
 
 export function normalizeWeight(w) {
   const num = Number(w) || 1;
@@ -59,7 +59,13 @@ export function normalizeWeight(w) {
 }
 
 export function normalizeTheme(theme) {
-  if (theme === "astrology" || theme === "tarot" || theme === "win95" || theme === "satc") {
+  if (
+    theme === "astrology" ||
+    theme === "tarot" ||
+    theme === "win95" ||
+    theme === "satc" ||
+    theme === "christmas"
+  ) {
     return theme;
   }
   return "dark";

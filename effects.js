@@ -62,6 +62,7 @@ export function spawnConfettiBurst(originEl, listColor, theme = "dark") {
   const astro = theme === "astrology";
   const tarot = theme === "tarot";
   const win95 = theme === "win95";
+  const christmas = theme === "christmas";
   const colors = astro
     ? [
         "#f5c451", // Celestial gold
@@ -89,14 +90,23 @@ export function spawnConfettiBurst(originEl, listColor, theme = "dark") {
             "#00ff00", // VGA Lime
             listColor || PALETTE[0]
           ]
-        : [
-            listColor || PALETTE[0],
-            "#10b981", // --success
-            "#eab308", // --star-gold
-            "#6366f1", // --accent-primary
-            "#38bdf8", // --freeze-cyan
-            "#f43f5e"
-          ];
+        : christmas
+          ? [
+              "#b91c2b", // Candy-cane crimson
+              "#166534", // Holly green
+              "#dc2626", // Bright berry red
+              "#d99b1c", // Vintage brass gold
+              "#fdf6ea", // Peppermint cream
+              listColor || PALETTE[0]
+            ]
+          : [
+              listColor || PALETTE[0],
+              "#10b981", // --success
+              "#eab308", // --star-gold
+              "#6366f1", // --accent-primary
+              "#38bdf8", // --freeze-cyan
+              "#f43f5e"
+            ];
 
   const layer = document.createElement("div");
   layer.className = "confetti-burst-layer";
@@ -113,7 +123,7 @@ export function spawnConfettiBurst(originEl, listColor, theme = "dark") {
     const dy = Math.round(Math.sin(angle) * distance - 18);
     const rot = Math.round((Math.random() - 0.5) * 520);
     const isCircle = i % 3 === 0;
-    const isStarGlyph = (astro || tarot) && i % 2 === 0;
+    const isStarGlyph = (astro || tarot || christmas) && i % 2 === 0;
     const w = isCircle ? 7 : 6 + Math.round(Math.random() * 5);
     const h = isCircle ? 7 : 4 + Math.round(Math.random() * 4);
     const dur = 1050 + Math.round(Math.random() * 400);
@@ -125,6 +135,9 @@ export function spawnConfettiBurst(originEl, listColor, theme = "dark") {
       if (tarot) {
         const tarotGlyphs = ["♦", "♠", "✦"];
         piece.textContent = tarotGlyphs[(i / 2) % tarotGlyphs.length];
+      } else if (christmas) {
+        const christmasGlyphs = ["❄", "✦", "★"];
+        piece.textContent = christmasGlyphs[(i / 2) % christmasGlyphs.length];
       } else {
         piece.textContent = i % 4 === 0 ? "✦" : "★";
       }
@@ -255,6 +268,7 @@ export function triggerLotteryJackpotCelebration(theme = "dark") {
   const astro = theme === "astrology";
   const tarot = theme === "tarot";
   const win95 = theme === "win95";
+  const christmas = theme === "christmas";
 
   const colors = astro
     ? ["#f5c451", "#c084fc", "#e879f9", "#67e8f9", "#fde047", PROCRASTINATION_LIST_COLOR]
@@ -262,7 +276,9 @@ export function triggerLotteryJackpotCelebration(theme = "dark") {
       ? ["#d4a24c", "#e11d48", "#f9f1e6", "#b8862d", "#fde047", PROCRASTINATION_LIST_COLOR]
       : win95
         ? ["#ffff00", "#00ff00", "#ff0000", "#000080", "#008080", PROCRASTINATION_LIST_COLOR]
-        : ["#f5c451", "#fde047", PROCRASTINATION_LIST_COLOR, "#ec4899", "#10b981", "#38bdf8"];
+        : christmas
+          ? ["#b91c2b", "#166534", "#d99b1c", "#dc2626", "#fdf6ea", PROCRASTINATION_LIST_COLOR]
+          : ["#f5c451", "#fde047", PROCRASTINATION_LIST_COLOR, "#ec4899", "#10b981", "#38bdf8"];
 
   const glyphs = astro
     ? ["🔮", "✨", "★", "✦", "🌠"]
@@ -270,7 +286,9 @@ export function triggerLotteryJackpotCelebration(theme = "dark") {
       ? ["🃏", "✦", "♦", "♠", "✨"]
       : win95
         ? ["🎰", "💾", "★", "🏆", "✨"]
-        : ["🎰", "🪙", "✨", "★", "🎉"];
+        : christmas
+          ? ["🎄", "🎁", "❄", "★", "✨"]
+          : ["🎰", "🪙", "✨", "★", "🎉"];
 
   const waves = [
     { delay: 0, count: 64, spread: 240, xRatio: 0.5, yRatio: 0.35, useCard: true },
