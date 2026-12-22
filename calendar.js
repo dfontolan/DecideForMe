@@ -873,9 +873,12 @@ export function createCalendarController({
 
         li.querySelector("button").addEventListener("click", () => {
           if (task.type === "once") {
+            const prevDates = Object.keys(task.completedDates || {});
+            recordDeletedIds(...prevDates.map((d) => `sched_done_${task.id}_${d}`));
             task.completedDates = {};
             task.completedAtByDate = {};
           } else {
+            recordDeletedIds(`sched_done_${task.id}_${selectedDateStr}`);
             if (task.completedDates) delete task.completedDates[selectedDateStr];
             if (task.completedAtByDate) delete task.completedAtByDate[selectedDateStr];
           }
@@ -1148,13 +1151,17 @@ export function createCalendarController({
         let markedDoneNow = false;
         if (currentlyDone) {
           if (task.type === "once") {
+            const prevDates = Object.keys(task.completedDates || {});
+            recordDeletedIds(...prevDates.map((d) => `sched_done_${task.id}_${d}`));
             task.completedDates = {};
             task.completedAtByDate = {};
           } else {
+            recordDeletedIds(`sched_done_${task.id}_${dateStr}`);
             delete task.completedDates[dateStr];
             delete task.completedAtByDate[dateStr];
           }
         } else {
+          clearDeletedIds(`sched_done_${task.id}_${dateStr}`);
           task.completedDates[dateStr] = true;
           task.completedAtByDate[dateStr] = currentToday;
           markedDoneNow = true;

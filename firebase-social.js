@@ -28,6 +28,7 @@ const friendStatusFetchedAt = new Map(); // uid -> timestamp ms
 let unsubFriendships = null;
 let unsubNudges = null;
 let latestLocalStarSummary = null;
+let cloudStateReadyForUid = null;
 let lastSyncedStarJson = "";
 let friendshipsLoaded = false;
 let uiBound = false;
@@ -222,7 +223,10 @@ function clearSocialListeners() {
   friendships = [];
   friendshipsLoaded = false;
   socialProfile = null;
+  latestLocalStarSummary = null;
+  cloudStateReadyForUid = null;
   lastSyncedStarJson = "";
+  handledNudgeIds.clear();
   isEditingNickname = false;
   isEditingFriends = false;
   confirmingRemovePairId = null;
@@ -323,8 +327,11 @@ function attachSocialListeners(user) {
       friendshipsLoaded = true;
       updateHeaderBadge();
       syncFriendStatusListeners();
-      if (socialProfile && latestLocalStarSummary) {
-        syncDailyStarStatus(latestLocalStarSummary).catch(() => {});
+      if (socialProfile && cloudStateReadyForUid === user.uid) {
+        const summary = latestLocalStarSummary || window.DecideForMeApp?.getSocialStarSummary?.();
+        if (summary) {
+          syncDailyStarStatus(summary).catch(() => {});
+        }
       }
       renderFriendsModal();
     },
@@ -492,8 +499,9 @@ async function provisionSocialProfile(nickname) {
 
   socialProfile = { code: claimedCode, displayName: cleanName };
   writeCachedSocialProfile(currentUser.uid, socialProfile);
-  if (latestLocalStarSummary) {
-    syncDailyStarStatus(latestLocalStarSummary).catch(() => {});
+  const summary = latestLocalStarSummary || window.DecideForMeApp?.getSocialStarSummary?.();
+  if (summary) {
+    syncDailyStarStatus(summary).catch(() => {});
   }
   return socialProfile;
 }
@@ -607,9 +615,28 @@ function lastStarSyncStorageKey(uid) {
   return `decideForMe_lastStarSync_${uid}`;
 }
 
+export function notifyCloudStateReady(uid) {
+  if (!uid || currentUser?.uid !== uid || !isNonGuestUser(currentUser)) return;
+  cloudStateReadyForUid = uid;
+  const freshSummary = window.DecideForMeApp?.getSocialStarSummary?.();
+  if (freshSummary) {
+    latestLocalStarSummary = freshSummary;
+    if (socialProfile && friendshipsLoaded) {
+      syncDailyStarStatus(freshSummary).catch(() => {});
+    }
+  }
+}
+
 export async function syncDailyStarStatus(summary) {
+  if (
+    !db ||
+    !isNonGuestUser(currentUser) ||
+    cloudStateReadyForUid !== currentUser.uid
+  ) {
+    return;
+  }
   latestLocalStarSummary = summary;
-  if (!db || !isNonGuestUser(currentUser) || !socialProfile || !friendshipsLoaded) return;
+  if (!socialProfile || !friendshipsLoaded) return;
 
   const hasStar = Boolean(summary.lastStarDate && summary.lastStarTier && summary.lastStarTier !== "none");
   const friendUids = friendships
@@ -719,8 +746,11 @@ export async function onAuthUserChanged(user) {
   await loadSocialProfile(currentUser);
   if (gen !== socialAttachGen || currentUser?.uid !== user.uid) return;
   attachSocialListeners(currentUser);
-  if (socialProfile && latestLocalStarSummary) {
-    syncDailyStarStatus(latestLocalStarSummary).catch(() => {});
+  if (socialProfile && friendshipsLoaded && cloudStateReadyForUid === user.uid) {
+    const summary = latestLocalStarSummary || window.DecideForMeApp?.getSocialStarSummary?.();
+    if (summary) {
+      syncDailyStarStatus(summary).catch(() => {});
+    }
   }
   renderFriendsModal();
 }

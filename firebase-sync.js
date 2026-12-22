@@ -41,6 +41,7 @@ import {
 import {
   initSocial,
   onAuthUserChanged,
+  notifyCloudStateReady,
   cleanupSocialAccountData,
   clearSocialLocalCache
 } from "./firebase-social.js";
@@ -691,7 +692,10 @@ async function reconcileInitialSnapshot(user, snapshot, preSignInState, myGen) {
   if (isAttachStale(user, myGen)) return;
 
   if (!snapshot.exists()) {
-    const localLatest = preSignInState || window.DecideForMeApp?.getState();
+    if (preSignInState) {
+      window.DecideForMeApp?.applyCloudState(preSignInState);
+    }
+    const localLatest = window.DecideForMeApp?.getState() || preSignInState;
     if (localLatest) {
       if (saveTimer) {
         clearTimeout(saveTimer);
@@ -708,6 +712,7 @@ async function reconcileInitialSnapshot(user, snapshot, preSignInState, myGen) {
         }
       } catch (err) {
         if (isAttachStale(user, myGen)) return;
+        markLocalDirty(user.uid);
         if (!pendingState) {
           pendingState = serializedLocal;
         }
@@ -718,6 +723,7 @@ async function reconcileInitialSnapshot(user, snapshot, preSignInState, myGen) {
       setSyncStatus("synced");
     }
     syncedUid = user.uid;
+    notifyCloudStateReady(user.uid);
     if (pendingState) {
       flushSave();
     }
@@ -742,6 +748,7 @@ async function reconcileInitialSnapshot(user, snapshot, preSignInState, myGen) {
 
   if (!cloudState) {
     syncedUid = user.uid;
+    notifyCloudStateReady(user.uid);
     if (pendingState) {
       flushSave();
     } else {
@@ -754,7 +761,8 @@ async function reconcileInitialSnapshot(user, snapshot, preSignInState, myGen) {
   const hasPendingLocal = Boolean(saveTimer || pendingState || activeFlushPromise);
   const hasPersistedDirty = !preSignInState && hasLocalDirty(user.uid);
   const preferLocal = hasPendingLocal || hasPersistedDirty;
-  const localLatest = preSignInState || window.DecideForMeApp?.getState();
+  const liveLocalState = window.DecideForMeApp?.getState();
+  const localLatest = preSignInState || liveLocalState;
 
   const cleanCloud = sanitizeCloudState(cloudState);
   const cleanLocal = localLatest ? sanitizeCloudState(localLatest) : null;
@@ -763,10 +771,10 @@ async function reconcileInitialSnapshot(user, snapshot, preSignInState, myGen) {
   });
   const mergedJson = JSON.stringify(merged);
   const cloudJson = JSON.stringify(cleanCloud);
-  const localJson = cleanLocal ? JSON.stringify(cleanLocal) : "";
+  const liveLocalJson = liveLocalState ? serializeCloudState(liveLocalState) : "";
 
   lastSyncedJson = cloudJson;
-  if (mergedJson !== localJson) {
+  if (preSignInState || mergedJson !== liveLocalJson) {
     window.DecideForMeApp?.applyCloudState(merged);
   }
 
@@ -788,6 +796,7 @@ async function reconcileInitialSnapshot(user, snapshot, preSignInState, myGen) {
       }
     } catch (err) {
       if (isAttachStale(user, myGen)) return;
+      markLocalDirty(user.uid);
       if (!pendingState) {
         pendingState = effectiveJson;
       }
@@ -804,6 +813,7 @@ async function reconcileInitialSnapshot(user, snapshot, preSignInState, myGen) {
   }
 
   syncedUid = user.uid;
+  notifyCloudStateReady(user.uid);
   if (pendingState) {
     flushSave();
   }

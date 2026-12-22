@@ -3010,9 +3010,11 @@ function bindDelegatedListContainers() {
         }
         let markedDoneNow = false;
         if (task.completedDates[activeTargetDate]) {
+          recordDeletedIds(`sched_done_${task.id}_${activeTargetDate}`);
           delete task.completedDates[activeTargetDate];
           delete task.completedAtByDate[activeTargetDate];
         } else {
+          clearDeletedIds(`sched_done_${task.id}_${activeTargetDate}`);
           task.completedDates[activeTargetDate] = true;
           task.completedAtByDate[activeTargetDate] = currentToday;
           markedDoneNow = true;
@@ -3103,8 +3105,18 @@ function bindDelegatedListContainers() {
           if (isEditingProcrastination) return;
           checkAndPerformDailyReset(false);
           sub.done = !sub.done;
+          if (sub.done) {
+            clearDeletedIds(`sub_undone_${sub.id}`);
+          } else {
+            recordDeletedIds(`sub_undone_${sub.id}`);
+          }
           const allSubtasksDone = task.subtasks.length > 0 && task.subtasks.every((s) => s.done);
           task.doneToday = allSubtasksDone;
+          if (allSubtasksDone) {
+            clearDeletedIds(`proc_undone_${task.id}`);
+          } else {
+            recordDeletedIds(`proc_undone_${task.id}`);
+          }
 
           if (
             sub.done &&
@@ -3161,9 +3173,11 @@ function bindDelegatedListContainers() {
             "Delete Subtask",
             `Are you sure you want to delete "${sub.title}"?`,
             () => {
+              recordDeletedIds(sub.id);
               task.subtasks = task.subtasks.filter((s) => s.id !== sub.id);
               if (task.subtasks.length > 0 && task.subtasks.every((s) => s.done)) {
                 task.doneToday = true;
+                clearDeletedIds(`proc_undone_${task.id}`);
               }
               if (
                 state.activeDecision &&
@@ -3199,6 +3213,11 @@ function bindDelegatedListContainers() {
         if (isEditingProcrastination) return;
         checkAndPerformDailyReset(false);
         task.doneToday = !task.doneToday;
+        if (task.doneToday) {
+          clearDeletedIds(`proc_undone_${task.id}`);
+        } else {
+          recordDeletedIds(`proc_undone_${task.id}`);
+        }
         if (
           task.doneToday &&
           state.activeDecision &&
@@ -3281,6 +3300,7 @@ function bindDelegatedListContainers() {
         done: false
       });
       task.doneToday = false;
+      recordDeletedIds(`proc_undone_${task.id}`);
       saveState();
       renderProcrastinationList();
       renderDecisionCard();
@@ -3718,15 +3738,18 @@ function initEvents() {
           const sub = task.subtasks.find((s) => s.id === d.subtaskId);
           if (sub) {
             sub.done = true;
+            clearDeletedIds(`sub_undone_${sub.id}`);
           }
           totalSubCount = task.subtasks.length;
           doneSubCount = task.subtasks.filter((s) => s.done).length;
           completedWholeTask = totalSubCount === 0 || doneSubCount >= totalSubCount;
           if (completedWholeTask) {
             task.doneToday = true;
+            clearDeletedIds(`proc_undone_${task.id}`);
           }
         } else {
           task.doneToday = true;
+          clearDeletedIds(`proc_undone_${task.id}`);
         }
       }
 
@@ -4913,8 +4936,10 @@ function resetTransientUiState() {
 window.DecideForMeApp = {
   openUsernameAuthModal: () => openUsernameAuthModalHandler?.(),
   getState: () => state,
+  getSocialStarSummary,
   applyCloudState: (nextState) => {
     resetTransientUiState();
+    lastSyncedSocialSummaryJson = "";
     const prevLocal = state;
     const mergedNext = {
       ...JSON.parse(JSON.stringify(nextState)),
@@ -4936,6 +4961,7 @@ window.DecideForMeApp = {
       return;
     }
     resetTransientUiState();
+    lastSyncedSocialSummaryJson = "";
     localStorage.setItem(ACTIVE_SCOPE_KEY, targetScope);
     const raw = localStorage.getItem(getStorageKeyForScope(targetScope));
     if (raw) {
@@ -4958,6 +4984,7 @@ window.DecideForMeApp = {
   },
   resetToDefaultState: ({ uid = null, clearGuest = false } = {}) => {
     resetTransientUiState();
+    lastSyncedSocialSummaryJson = "";
     const scopeToRemove = uid ? normalizeStorageScope(`uid_${uid}`) : getActiveStorageScope();
     if (scopeToRemove !== "guest" || clearGuest) {
       localStorage.removeItem(getStorageKeyForScope(scopeToRemove));

@@ -261,8 +261,33 @@ export function normalizeLoadedState(parsed, nowObj = new Date()) {
       }
     });
     parsed.dailyTasks = parsed.dailyTasks.filter((t) => !isDeleted(t.id));
-    parsed.scheduledTasks = parsed.scheduledTasks.filter((t) => !isDeleted(t.id));
-    parsed.procrastinationTasks = parsed.procrastinationTasks.filter((t) => !isDeleted(t.id));
+    parsed.scheduledTasks = parsed.scheduledTasks
+      .filter((t) => !isDeleted(t.id))
+      .map((t) => {
+        if (!t || !t.completedDates || typeof t.completedDates !== "object") return t;
+        const nextDates = {};
+        const nextAt = t.completedAtByDate && typeof t.completedAtByDate === "object" ? {} : null;
+        Object.entries(t.completedDates).forEach(([dStr, done]) => {
+          if (done && !isDeleted(`sched_done_${t.id}_${dStr}`)) {
+            nextDates[dStr] = true;
+            if (nextAt && t.completedAtByDate[dStr]) {
+              nextAt[dStr] = t.completedAtByDate[dStr];
+            }
+          }
+        });
+        const updated = { ...t, completedDates: nextDates };
+        if (nextAt) updated.completedAtByDate = nextAt;
+        return updated;
+      });
+    parsed.procrastinationTasks = parsed.procrastinationTasks
+      .filter((t) => !isDeleted(t.id))
+      .map((t) => {
+        if (!t || !Array.isArray(t.subtasks)) return t;
+        return {
+          ...t,
+          subtasks: t.subtasks.filter((s) => s && !isDeleted(s.id))
+        };
+      });
     parsed.logs = parsed.logs.filter((l) => !isDeleted(l.id));
     Object.keys(parsed.travelDatesByDate).forEach((dStr) => {
       if (isDeleted(`travel_${dStr}`)) {
@@ -836,6 +861,159 @@ function isValidYmdString(val) {
   return typeof val === "string" && /^\d{4}-\d{2}-\d{2}$/.test(val);
 }
 
+function filterScheduledCompletions(task, deletedIds = {}) {
+  const filteredDates = {};
+  const filteredAt = {};
+  const rawDates =
+    task?.completedDates && typeof task.completedDates === "object" ? task.completedDates : {};
+  const rawAt =
+    task?.completedAtByDate && typeof task.completedAtByDate === "object"
+      ? task.completedAtByDate
+      : {};
+  for (const [dateStr, done] of Object.entries(rawDates)) {
+    if (done && !deletedIds[`sched_done_${task.id}_${dateStr}`]) {
+      filteredDates[dateStr] = true;
+      if (rawAt[dateStr]) {
+        filteredAt[dateStr] = rawAt[dateStr];
+      }
+    }
+  }
+  const next = { ...task, completedDates: filteredDates };
+  if (Object.keys(filteredAt).length > 0 || task?.completedAtByDate) {
+    next.completedAtByDate = filteredAt;
+  }
+  return next;
+}
+
+export function mergeScheduledTasks(primary = [], secondary = [], deletedIds = {}) {
+  const map = new Map();
+  primary.forEach((task) => {
+    if (task && task.id && !deletedIds[task.id]) {
+      map.set(task.id, filterScheduledCompletions(task, deletedIds));
+    }
+  });
+  secondary.forEach((task) => {
+    if (!task || !task.id || deletedIds[task.id]) return;
+    const cleanSec = filterScheduledCompletions(task, deletedIds);
+    if (!map.has(task.id)) {
+      map.set(task.id, cleanSec);
+      return;
+    }
+    const existing = map.get(task.id);
+    if (existing.type !== cleanSec.type) {
+      return;
+    }
+    const mergedDates = { ...(existing.completedDates || {}) };
+    const mergedAt = { ...(existing.completedAtByDate || {}) };
+    for (const [dateStr, done] of Object.entries(cleanSec.completedDates || {})) {
+      if (done) {
+        mergedDates[dateStr] = true;
+        if (!mergedAt[dateStr] && cleanSec.completedAtByDate?.[dateStr]) {
+          mergedAt[dateStr] = cleanSec.completedAtByDate[dateStr];
+        }
+      }
+    }
+    existing.completedDates = mergedDates;
+    if (
+      Object.keys(mergedAt).length > 0 ||
+      existing.completedAtByDate ||
+      cleanSec.completedAtByDate
+    ) {
+      existing.completedAtByDate = mergedAt;
+    }
+    if (existing.type === "repeat") {
+      if (
+        isValidYmdString(cleanSec.createdAt) &&
+        (!isValidYmdString(existing.createdAt) || cleanSec.createdAt < existing.createdAt)
+      ) {
+        existing.createdAt = cleanSec.createdAt;
+      }
+      const priHistory = Array.isArray(existing.ruleHistory) ? existing.ruleHistory : [];
+      const secHistory = Array.isArray(cleanSec.ruleHistory) ? cleanSec.ruleHistory : [];
+      if (secHistory.length > 0) {
+        const effectiveFrom = existing.ruleEffectiveFrom || "9999-99-99";
+        const seen = new Set(priHistory.map((h) => `${h?.from}|${h?.until}`));
+        const mergedHistory = [...priHistory];
+        secHistory.forEach((h) => {
+          if (!h || !isValidYmdString(h.from) || !isValidYmdString(h.until)) return;
+          const key = `${h.from}|${h.until}`;
+          if (seen.has(key) || h.until >= effectiveFrom) return;
+          const overlapsExisting = mergedHistory.some(
+            (e) => e && e.from && e.until && !(h.until < e.from || h.from > e.until)
+          );
+          if (!overlapsExisting) {
+            seen.add(key);
+            mergedHistory.push(h);
+          }
+        });
+        if (mergedHistory.length > 0) {
+          mergedHistory.sort((a, b) => String(a.from).localeCompare(String(b.from)));
+          existing.ruleHistory = mergedHistory;
+        }
+      }
+    }
+  });
+  return Array.from(map.values());
+}
+
+function sanitizeSubtasks(subtasks, deletedIds = {}) {
+  if (!Array.isArray(subtasks)) return [];
+  return subtasks
+    .filter((s) => s && s.id && !deletedIds[s.id])
+    .map((s) => ({
+      ...s,
+      done: Boolean(s.done && !deletedIds[`sub_undone_${s.id}`])
+    }));
+}
+
+export function mergeProcrastinationTasks(primary = [], secondary = [], deletedIds = {}) {
+  const map = new Map();
+  primary.forEach((task) => {
+    if (task && task.id && !deletedIds[task.id]) {
+      const next = { ...task };
+      if (Array.isArray(task.subtasks)) {
+        next.subtasks = sanitizeSubtasks(task.subtasks, deletedIds);
+      }
+      map.set(task.id, next);
+    }
+  });
+  secondary.forEach((task) => {
+    if (!task || !task.id || deletedIds[task.id]) return;
+    const secSubtasks = sanitizeSubtasks(task.subtasks, deletedIds);
+    if (!map.has(task.id)) {
+      const next = { ...task };
+      if (Array.isArray(task.subtasks)) {
+        next.subtasks = secSubtasks;
+      }
+      map.set(task.id, next);
+      return;
+    }
+    const existing = map.get(task.id);
+    const priSubtasks = Array.isArray(existing.subtasks) ? existing.subtasks : [];
+    if (priSubtasks.length > 0 || secSubtasks.length > 0) {
+      const subMap = new Map();
+      priSubtasks.forEach((s) => subMap.set(s.id, { ...s }));
+      secSubtasks.forEach((s) => {
+        if (!subMap.has(s.id)) {
+          subMap.set(s.id, { ...s });
+        } else {
+          const cur = subMap.get(s.id);
+          cur.done = Boolean((cur.done || s.done) && !deletedIds[`sub_undone_${s.id}`]);
+        }
+      });
+      existing.subtasks = Array.from(subMap.values());
+      if (existing.subtasks.length > 0 && existing.subtasks.every((s) => s.done)) {
+        existing.doneToday = true;
+      }
+    } else {
+      existing.doneToday = Boolean(
+        (existing.doneToday || task.doneToday) && !deletedIds[`proc_undone_${task.id}`]
+      );
+    }
+  });
+  return Array.from(map.values());
+}
+
 export function mergeLocalAndCloudState(
   localState,
   cloudState,
@@ -976,8 +1154,8 @@ export function mergeLocalAndCloudState(
     resetAt: allowLocalResetOverride ? Math.max(cloudResetAt, localResetAt) : cloudResetAt,
     lists: mergedLists,
     dailyTasks: mergedDailyTasks,
-    scheduledTasks: mergeById(primary.scheduledTasks, secondary.scheduledTasks, deletedIds),
-    procrastinationTasks: mergeById(
+    scheduledTasks: mergeScheduledTasks(primary.scheduledTasks, secondary.scheduledTasks, deletedIds),
+    procrastinationTasks: mergeProcrastinationTasks(
       primary.procrastinationTasks,
       secondary.procrastinationTasks,
       deletedIds
