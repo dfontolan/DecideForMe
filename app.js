@@ -4312,6 +4312,7 @@ function initEvents() {
   const closeQuickLogBtn = document.getElementById("btn-close-quick-log");
 
   toggleQuickLogBtn.addEventListener("click", () => {
+    if (selectedDateStr !== getLogicalTodayStr()) return;
     quickLogDrawer.classList.toggle("hidden");
   });
 

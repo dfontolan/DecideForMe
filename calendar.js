@@ -807,21 +807,22 @@ export function createCalendarController({
     const { selectedDateStr } = getCalView();
 
     const todayStr = getLogicalTodayStr();
+    const isToday = selectedDateStr === todayStr;
     const isFutureDate = selectedDateStr > todayStr;
     const dateTitleEl = document.getElementById("inspector-date-title");
-    const dateLabelReadable = selectedDateStr === todayStr ? `Today (${selectedDateStr})` : selectedDateStr;
+    const dateLabelReadable = isToday ? `Today (${selectedDateStr})` : selectedDateStr;
     dateTitleEl.textContent = dateLabelReadable;
 
     const toggleQuickLogBtn = document.getElementById("btn-toggle-quick-log");
     const addScheduledForDateBtn = document.getElementById("btn-add-scheduled-for-date");
     const quickLogDrawerEl = document.getElementById("quick-log-drawer");
-    if (toggleQuickLogBtn) toggleQuickLogBtn.classList.toggle("hidden", isFutureDate);
+    if (toggleQuickLogBtn) toggleQuickLogBtn.classList.toggle("hidden", !isToday);
     if (addScheduledForDateBtn) addScheduledForDateBtn.classList.toggle("hidden", !isFutureDate);
-    if (isFutureDate && quickLogDrawerEl) quickLogDrawerEl.classList.add("hidden");
+    if (!isToday && quickLogDrawerEl) quickLogDrawerEl.classList.add("hidden");
 
     const quickLogDateLabel = document.getElementById("quick-log-date-label");
     if (quickLogDateLabel) {
-      quickLogDateLabel.textContent = selectedDateStr === todayStr ? "Today" : selectedDateStr;
+      quickLogDateLabel.textContent = isToday ? "Today" : selectedDateStr;
     }
 
     const dayLogs = state.logs.filter((l) => l.date === selectedDateStr);
@@ -921,7 +922,9 @@ export function createCalendarController({
     if (dayLogs.length === 0 && completedScheduledForDate.length === 0) {
       listEl.innerHTML = isFutureDate
         ? `<li class="empty-state">No completed activities or tasks for this future date yet. Click <strong>+ Schedule Task</strong> above to add one!</li>`
-        : `<li class="empty-state">No completed activities logged on this date yet. Click <strong>+ Log Activity</strong> above to add one!</li>`;
+        : isToday
+          ? `<li class="empty-state">No completed activities logged on this date yet. Click <strong>+ Log Activity</strong> above to add one!</li>`
+          : `<li class="empty-state">No completed activities logged on this date.</li>`;
     } else {
       completedScheduledForDate.forEach(({ task, doneInDate }) => {
         const li = document.createElement("li");
@@ -1101,6 +1104,7 @@ export function createCalendarController({
           <span class="quick-log-chip-plus">+</span>
         `;
         chip.addEventListener("click", () => {
+          if (selectedDateStr !== getLogicalTodayStr()) return;
           logActivityCompletion(item, list, selectedDateStr, chip);
         });
         chipsEl.appendChild(chip);
