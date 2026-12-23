@@ -122,6 +122,7 @@ export function createDefaultState(nowObj = new Date()) {
     scheduledTasks: [], // One-time & repeating To-Do / Schedule tasks
     procrastinationTasks: [], // One-time procrastination tasks (vanish next day after completion)
     dailyStarsByDate: {}, // { "YYYY-MM-DD": true }
+    dailyCatchUpDatesByDate: {}, // { "YYYY-MM-DD": true }
     yesterdayDailyCatchUp: null, // { date: "YYYY-MM-DD", doneCount: number, totalCount: number, dismissed?: boolean }
     dailyNotesByDate: {}, // { "YYYY-MM-DD": string }
     travelMode: false, // Ongoing Travel Mode toggle (extends to each new day at 3:00 AM)
@@ -223,6 +224,10 @@ export function normalizeLoadedState(parsed, nowObj = new Date()) {
     parsed.dailyStarsByDate && typeof parsed.dailyStarsByDate === "object"
       ? parsed.dailyStarsByDate
       : {};
+  parsed.dailyCatchUpDatesByDate =
+    parsed.dailyCatchUpDatesByDate && typeof parsed.dailyCatchUpDatesByDate === "object"
+      ? parsed.dailyCatchUpDatesByDate
+      : {};
   parsed.dailyNotesByDate =
     parsed.dailyNotesByDate && typeof parsed.dailyNotesByDate === "object"
       ? parsed.dailyNotesByDate
@@ -293,6 +298,11 @@ export function normalizeLoadedState(parsed, nowObj = new Date()) {
     Object.keys(parsed.travelDatesByDate).forEach((dStr) => {
       if (isDeleted(`travel_${dStr}`)) {
         delete parsed.travelDatesByDate[dStr];
+      }
+    });
+    Object.keys(parsed.dailyCatchUpDatesByDate).forEach((dStr) => {
+      if (isDeleted(`catchup_${dStr}`) || isDeleted(`star_${dStr}`) || !parsed.dailyStarsByDate[dStr]) {
+        delete parsed.dailyCatchUpDatesByDate[dStr];
       }
     });
     if (parsed.lists.length === 0) {
@@ -503,6 +513,15 @@ export function isTravelDate(state, dateStr) {
 
 export function isTravelActiveToday(state, nowObj = new Date()) {
   return Boolean(state?.travelMode || isTravelDate(state, getLogicalTodayStr(nowObj)));
+}
+
+export function isCatchUpDate(state, dateStr) {
+  return Boolean(
+    state?.dailyCatchUpDatesByDate &&
+      state.dailyCatchUpDatesByDate[dateStr] &&
+      state?.dailyStarsByDate &&
+      state.dailyStarsByDate[dateStr]
+  );
 }
 
 export function normalizeYesterdayDailyCatchUp(raw, expectedDateStr = null) {
@@ -1187,6 +1206,17 @@ export function mergeLocalAndCloudState(
     }
   }
 
+  const mergedCatchUpDates = {};
+  const rawCatchUpDates = {
+    ...(secondary.dailyCatchUpDatesByDate || {}),
+    ...(primary.dailyCatchUpDatesByDate || {})
+  };
+  for (const [dateKey, val] of Object.entries(rawCatchUpDates)) {
+    if (val && mergedStars[dateKey] && !deletedIds[`catchup_${dateKey}`]) {
+      mergedCatchUpDates[dateKey] = true;
+    }
+  }
+
   const mergedNotes = {};
   const rawNotes = { ...(secondary.dailyNotesByDate || {}), ...(primary.dailyNotesByDate || {}) };
   for (const [dateKey, val] of Object.entries(rawNotes)) {
@@ -1266,6 +1296,7 @@ export function mergeLocalAndCloudState(
       (a, b) => new Date(a.timestamp || 0) - new Date(b.timestamp || 0)
     ),
     dailyStarsByDate: mergedStars,
+    dailyCatchUpDatesByDate: mergedCatchUpDates,
     yesterdayDailyCatchUp: mergedYesterdayCatchUp,
     dailyNotesByDate: mergedNotes,
     rerollsByDate: mergedRerolls,

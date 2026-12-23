@@ -22,6 +22,7 @@ import {
   shouldShowTaskOnCalendar,
   isScheduledTaskDoneOnCalendarDate,
   formatScheduledTaskMeta,
+  isCatchUpDate,
   getStarStatusForDate
 } from "./logic.js";
 
@@ -229,6 +230,7 @@ export function createCalendarController({
     hasBronzeStar,
     isFrozen,
     isTravelDay = false,
+    isCatchUp = false,
     isStreakDay,
     chainLeft,
     chainRight,
@@ -277,6 +279,7 @@ export function createCalendarController({
           ${dayNote ? `<span class="cal-note-inline" aria-label="Daily note"><svg class="ui-icon" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg></span>` : ""}
           ${isFrozen ? `<span class="cal-freeze-inline" aria-label="Streak Freeze used">❄️</span>` : ""}
           ${isTravelDay ? `<span class="cal-travel-inline" aria-label="Travel Mode day">✈️</span>` : ""}
+          ${isCatchUp ? `<span class="cal-catchup-inline" aria-label="Yesterday catch-up used">⏳</span>` : ""}
           ${hasGoldStar ? `<span class="cal-star-inline" aria-label="Gold Star: Daily Tasks, Scheduled Tasks and activity completed">★</span>` : ""}
           ${hasSilverStar ? `<span class="cal-star-inline is-silver" aria-label="Silver Star: Daily and Scheduled Tasks completed">★</span>` : ""}
           ${hasBronzeStar ? `<span class="cal-star-inline is-bronze" aria-label="Bronze Star: Daily Tasks completed (scheduled tasks incomplete)">★</span>` : ""}
@@ -308,6 +311,13 @@ export function createCalendarController({
     if (travelEl) {
       travelEl.dataset.hasTooltip = "1";
       travelEl._tooltipHtml = `<div class="tooltip-item"><span>✈️</span><span>Travel Mode — streak paused &amp; protected on ${escapeHtml(dateStr)}</span></div>`;
+    }
+
+    // Hover tooltip for the Yesterday Catch-Up indicator
+    const catchUpEl = cell.querySelector(".cal-catchup-inline");
+    if (catchUpEl) {
+      catchUpEl.dataset.hasTooltip = "1";
+      catchUpEl._tooltipHtml = `<div class="tooltip-item"><span>⏳</span><span>Daily Tasks marked done via next-day catch-up on ${escapeHtml(dateStr)}</span></div>`;
     }
 
     // Hover tooltip for the Star indicator (Gold vs Silver vs Bronze)
@@ -500,6 +510,7 @@ export function createCalendarController({
         else if (hasBronzeStar) periodBronzeStars++;
         const isFrozen = frozenDates.has(dateStr);
         const isTravelDay = travelDates.has(dateStr);
+        const isCatchUp = isCatchUpDate(state, dateStr);
         const isStreakDay = qualifyingSet.has(dateStr);
         const isChainNode = streakChainSet.has(dateStr);
         const chainPrev = isChainNode && i > 0 && streakChainSet.has(getAdjacentDateStr(dateStr, -1));
@@ -533,6 +544,7 @@ export function createCalendarController({
           isStreakDay && streakDayNum > 0 ? `<span class="cal-done-tag" title="Qualifying Streak Day #${streakDayNum}">🔥 Day ${streakDayNum}</span>` : "",
           isFrozen ? `<span class="cal-freeze-tag" title="Streak Freeze automatically used on ${dateStr}">❄️ Freeze</span>` : "",
           isTravelDay ? `<span class="cal-travel-tag" title="Travel Mode active on ${dateStr} — streak paused &amp; protected">✈️ Travel</span>` : "",
+          isCatchUp ? `<span class="cal-catchup-tag" title="Daily Tasks marked done via next-day catch-up on ${dateStr}">⏳ Catch-up</span>` : "",
           hasGoldStar ? `<span class="cal-star-tag" title="Gold Star: All Daily Tasks + Scheduled Tasks + Activity completed on ${dateStr}${isTravelDay ? " (Travel Mode — not added to streak)" : ""}">★</span>` : "",
           hasSilverStar ? `<span class="cal-star-tag is-silver" title="Silver Star: All Daily & Scheduled Tasks completed on ${dateStr} (no activities logged)">★</span>` : "",
           hasBronzeStar ? `<span class="cal-star-tag is-bronze" title="Bronze Star: Daily Tasks completed on ${dateStr} (scheduled tasks incomplete)">★</span>` : "",
@@ -661,6 +673,7 @@ export function createCalendarController({
         }
         const isFrozen = frozenDates.has(dateStr);
         const isTravelDay = travelDates.has(dateStr);
+        const isCatchUp = isCatchUpDate(state, dateStr);
         const isStreakDay = qualifyingSet.has(dateStr);
         const isChainNode = streakChainSet.has(dateStr);
         const colIndex = i % 7;
@@ -689,6 +702,7 @@ export function createCalendarController({
           hasBronzeStar,
           isFrozen,
           isTravelDay,
+          isCatchUp,
           isStreakDay,
           chainLeft,
           chainRight,
@@ -825,6 +839,13 @@ export function createCalendarController({
     const travelBadgeEl = document.getElementById("inspector-travel-badge");
     if (travelBadgeEl) {
       travelBadgeEl.classList.toggle("hidden", !isTravelDay);
+    }
+
+    // Yesterday Catch-Up badge if Daily Tasks were marked done via next-day catch-up
+    const isCatchUp = isCatchUpDate(state, selectedDateStr);
+    const catchUpBadgeEl = document.getElementById("inspector-catchup-badge");
+    if (catchUpBadgeEl) {
+      catchUpBadgeEl.classList.toggle("hidden", !isCatchUp);
     }
 
     // Daily Note / Highlight input for the selected date

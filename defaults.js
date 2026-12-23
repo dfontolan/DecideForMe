@@ -161,6 +161,8 @@ export function isUntouchedDefaultState(s) {
   const hasProc = Array.isArray(s.procrastinationTasks) && s.procrastinationTasks.length > 0;
   const hasStars = s.dailyStarsByDate && Object.keys(s.dailyStarsByDate).length > 0;
   const hasCatchUp = Boolean(s.yesterdayDailyCatchUp);
+  const hasCatchUpDates =
+    s.dailyCatchUpDatesByDate && Object.keys(s.dailyCatchUpDatesByDate).length > 0;
   const hasNotes = s.dailyNotesByDate && Object.keys(s.dailyNotesByDate).length > 0;
   const hasRerolls = s.rerollsByDate && Object.keys(s.rerollsByDate).length > 0;
   const hasTravel =
@@ -175,6 +177,7 @@ export function isUntouchedDefaultState(s) {
     hasProc ||
     hasStars ||
     hasCatchUp ||
+    hasCatchUpDates ||
     hasNotes ||
     hasRerolls ||
     hasTravel ||

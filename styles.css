@@ -3495,6 +3495,13 @@ body {
   filter: drop-shadow(0 0 3px color-mix(in srgb, var(--travel-accent) 35%, transparent));
 }
 
+.cal-catchup-inline {
+  color: var(--star-gold);
+  font-size: 0.7rem;
+  line-height: 1;
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--star-gold) 35%, transparent));
+}
+
 .cal-reroll-inline {
   color: var(--warning);
   font-size: 0.65rem;
@@ -4488,6 +4495,21 @@ body {
   color: var(--travel-accent);
 }
 
+.badge-catchup,
+.cal-catchup-tag {
+  background: color-mix(in srgb, var(--star-gold) 14%, var(--bg-card-elevated));
+  border: 1px solid color-mix(in srgb, var(--star-gold) 45%, var(--border-subtle));
+  color: var(--star-gold);
+}
+
+.cal-catchup-tag {
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
 /* Travel Mode Menu Status & Streak Pill Active Indicator */
 .travel-menu-status {
   margin-left: auto;
@@ -5371,6 +5393,11 @@ body {
   }
 
   .cal-travel-inline {
+    font-size: 0.58rem;
+    line-height: 1;
+  }
+
+  .cal-catchup-inline {
     font-size: 0.58rem;
     line-height: 1;
   }

@@ -2908,7 +2908,11 @@ function bindDelegatedListContainers() {
     const prevStreakInfo = computeStreakAndFreezes();
 
     state.dailyStarsByDate[yesterdayStr] = true;
-    clearDeletedIds(`star_${yesterdayStr}`);
+    if (!state.dailyCatchUpDatesByDate || typeof state.dailyCatchUpDatesByDate !== "object") {
+      state.dailyCatchUpDatesByDate = {};
+    }
+    state.dailyCatchUpDatesByDate[yesterdayStr] = true;
+    clearDeletedIds(`star_${yesterdayStr}`, `catchup_${yesterdayStr}`);
     state.yesterdayDailyCatchUp = null;
 
     saveState();
@@ -2943,7 +2947,10 @@ function bindDelegatedListContainers() {
       actionLabel: "Undo",
       onAction: () => {
         delete state.dailyStarsByDate[yesterdayStr];
-        recordDeletedIds(`star_${yesterdayStr}`);
+        if (state.dailyCatchUpDatesByDate) {
+          delete state.dailyCatchUpDatesByDate[yesterdayStr];
+        }
+        recordDeletedIds(`star_${yesterdayStr}`, `catchup_${yesterdayStr}`);
         state.yesterdayDailyCatchUp = catchUpSnapshot;
         saveState();
         renderAll();
