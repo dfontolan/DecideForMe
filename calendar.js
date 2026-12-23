@@ -330,7 +330,7 @@ export function createCalendarController({
           : isStreakDay && streakDayNum > 0
             ? ` (🔥 Streak Day ${streakDayNum})`
             : "";
-        starTooltipHtml = `<div class="tooltip-item"><span style="color: var(--star-gold)">★</span><span>Gold Star: All Daily Tasks + Scheduled Tasks + Activity completed on ${escapeHtml(dateStr)}${escapeHtml(streakSuffix)}!</span></div>`;
+        starTooltipHtml = `<div class="tooltip-item"><span style="color: var(--star-gold-glyph, var(--star-gold)); text-shadow: var(--star-gold-glyph-shadow, none)">★</span><span>Gold Star: All Daily Tasks + Scheduled Tasks + Activity completed on ${escapeHtml(dateStr)}${escapeHtml(streakSuffix)}!</span></div>`;
       } else if (hasSilverStar) {
         starTooltipHtml = `<div class="tooltip-item"><span style="color: var(--star-silver)">★</span><span>Silver Star: All Daily &amp; Scheduled Tasks completed on ${escapeHtml(dateStr)} (no activity logged)</span></div>`;
       } else {

@@ -25,10 +25,13 @@
   --warning: #f59e0b;
   --warning-bg: rgba(245, 158, 11, 0.14);
   --star-gold: #eab308;
+  --star-gold-glyph: var(--star-gold);
+  --star-gold-glyph-shadow: 0 0 3px rgba(234, 179, 8, 0.35);
   --star-bg: rgba(234, 179, 8, 0.16);
   --star-silver: #94a3b8;
   --star-silver-bg: rgba(148, 163, 184, 0.16);
   --star-bronze: #d97706;
+  --star-bronze-glyph-shadow: 0 0 3px rgba(217, 119, 6, 0.35);
   --star-bronze-bg: rgba(217, 119, 6, 0.16);
   --freeze-cyan: #38bdf8;
   --freeze-bg: rgba(56, 189, 248, 0.15);
@@ -353,12 +356,15 @@
 
   --warning: #b45309;
   --warning-bg: rgba(217, 119, 6, 0.12);
-  --star-gold: #916400;
-  --star-bg: rgba(212, 168, 83, 0.16);
+  --star-gold: #8f6700;
+  --star-gold-glyph: #eab308;
+  --star-gold-glyph-shadow: 0 0 1px rgba(120, 74, 0, 0.9);
+  --star-bg: rgba(234, 179, 8, 0.22);
   --star-silver: #526075;
   --star-silver-bg: rgba(100, 116, 139, 0.12);
-  --star-bronze: #9a5b04;
-  --star-bronze-bg: rgba(217, 119, 6, 0.14);
+  --star-bronze: #9a3412;
+  --star-bronze-glyph-shadow: 0 0 1px rgba(124, 45, 18, 0.25);
+  --star-bronze-bg: rgba(154, 52, 18, 0.13);
   --freeze-cyan: #0369a1;
   --freeze-bg: rgba(2, 132, 199, 0.12);
   --travel-accent: #6d28d9;
@@ -473,12 +479,15 @@
 
   --warning: #a16207;
   --warning-bg: rgba(202, 138, 4, 0.15);
-  --star-gold: #9a6500;
-  --star-bg: rgba(217, 155, 28, 0.18);
+  --star-gold: #8c6400;
+  --star-gold-glyph: #eab308;
+  --star-gold-glyph-shadow: 0 0 1px rgba(113, 63, 18, 0.9);
+  --star-bg: rgba(234, 179, 8, 0.24);
   --star-silver: #475569;
   --star-silver-bg: rgba(100, 116, 139, 0.14);
-  --star-bronze: #9a4a08;
-  --star-bronze-bg: rgba(180, 83, 9, 0.14);
+  --star-bronze: #8f3718;
+  --star-bronze-glyph-shadow: 0 0 1px rgba(124, 45, 18, 0.25);
+  --star-bronze-bg: rgba(143, 55, 24, 0.14);
   --freeze-cyan: #0369a1;
   --freeze-bg: rgba(2, 132, 199, 0.13);
   --travel-accent: #6d28d9;
@@ -709,12 +718,15 @@
 
   --warning: #7a5400;
   --warning-bg: #fff6cc;
-  --star-gold: #7a5400;
-  --star-bg: #fff0b3;
+  --star-gold: #7d5b00;
+  --star-gold-glyph: #f0b400;
+  --star-gold-glyph-shadow: 0 0 1px rgba(92, 58, 0, 0.95);
+  --star-bg: #fff3b0;
   --star-silver: #404040;
   --star-silver-bg: #e0e0e0;
-  --star-bronze: #7a4400;
-  --star-bronze-bg: #ffe5c4;
+  --star-bronze: #8c2d0c;
+  --star-bronze-glyph-shadow: 0 0 1px rgba(92, 26, 6, 0.3);
+  --star-bronze-bg: #f5d6c6;
   --freeze-cyan: #005570;
   --freeze-bg: #d4f1f4;
   --travel-accent: #4b0082;
@@ -3254,7 +3266,8 @@ body {
 }
 
 .cal-summary-star-icon.is-gold {
-  color: var(--star-gold);
+  color: var(--star-gold-glyph, var(--star-gold));
+  filter: drop-shadow(var(--star-gold-glyph-shadow, none));
 }
 
 .calendar-controls {
@@ -3345,8 +3358,8 @@ body {
 
 /* Full Qualifying Streak Day (1+ activity AND all Daily Tasks done) — Warm Gold Trophy Glow */
 .cal-day.is-streak-day {
-  border-color: color-mix(in srgb, var(--star-gold) 78%, transparent);
-  box-shadow: inset 0 2.5px 0 var(--star-gold), 0 0 10px rgba(234, 179, 8, 0.16);
+  border-color: color-mix(in srgb, var(--star-gold-glyph, var(--star-gold)) 78%, transparent);
+  box-shadow: inset 0 2.5px 0 var(--star-gold-glyph, var(--star-gold)), 0 0 10px rgba(234, 179, 8, 0.16);
 }
 
 /* Frozen Bridge Day (Streak protected by Streak Freeze) */
@@ -3369,7 +3382,7 @@ body {
   top: 12px;
   width: 7px;
   height: 3px;
-  background: var(--star-gold);
+  background: var(--star-gold-glyph, var(--star-gold));
   z-index: 3;
   pointer-events: none;
   border-radius: 1px;
@@ -3465,10 +3478,10 @@ body {
 }
 
 .cal-star-inline {
-  color: var(--star-gold);
+  color: var(--star-gold-glyph, var(--star-gold));
   font-size: 0.78rem;
   line-height: 1;
-  filter: drop-shadow(0 0 3px rgba(234, 179, 8, 0.35));
+  filter: drop-shadow(var(--star-gold-glyph-shadow, 0 0 3px rgba(234, 179, 8, 0.35)));
 }
 
 .cal-star-inline.is-silver {
@@ -3478,7 +3491,7 @@ body {
 
 .cal-star-inline.is-bronze {
   color: var(--star-bronze);
-  filter: drop-shadow(0 0 3px rgba(217, 119, 6, 0.35));
+  filter: drop-shadow(var(--star-bronze-glyph-shadow, 0 0 3px rgba(217, 119, 6, 0.35)));
 }
 
 .cal-freeze-inline {
@@ -3575,8 +3588,9 @@ body {
   padding: 1px 6px;
   border-radius: 4px;
   background: var(--star-bg);
-  color: var(--star-gold);
-  border: 1px solid rgba(234, 179, 8, 0.4);
+  color: var(--star-gold-glyph, var(--star-gold));
+  text-shadow: var(--star-gold-glyph-shadow, none);
+  border: 1px solid color-mix(in srgb, var(--star-gold-glyph, var(--star-gold)) 65%, transparent);
   font-weight: 700;
   line-height: 1.25;
 }
@@ -3584,12 +3598,14 @@ body {
 .cal-star-tag.is-silver {
   background: var(--star-silver-bg);
   color: var(--star-silver);
+  text-shadow: none;
   border-color: color-mix(in srgb, var(--star-silver) 45%, transparent);
 }
 
 .cal-star-tag.is-bronze {
   background: var(--star-bronze-bg);
   color: var(--star-bronze);
+  text-shadow: none;
   border-color: color-mix(in srgb, var(--star-bronze) 45%, transparent);
 }
 
@@ -3885,8 +3901,8 @@ body {
 }
 
 .week-day-row.is-streak-day {
-  border-color: color-mix(in srgb, var(--star-gold) 78%, transparent);
-  box-shadow: inset 3px 0 0 var(--star-gold), 0 0 12px rgba(234, 179, 8, 0.14);
+  border-color: color-mix(in srgb, var(--star-gold-glyph, var(--star-gold)) 78%, transparent);
+  box-shadow: inset 3px 0 0 var(--star-gold-glyph, var(--star-gold)), 0 0 12px rgba(234, 179, 8, 0.14);
 }
 
 .week-day-row.is-frozen {
@@ -3907,7 +3923,7 @@ body {
   left: 16px;
   width: 3px;
   height: 10px;
-  background: var(--star-gold);
+  background: var(--star-gold-glyph, var(--star-gold));
   z-index: 3;
   pointer-events: none;
   border-radius: 1px;
@@ -4916,7 +4932,11 @@ body {
   border-color: var(--star-gold);
 }
 
-.stat-pill.is-gold #stat-daily-star-icon,
+.stat-pill.is-gold #stat-daily-star-icon {
+  color: var(--star-gold-glyph, var(--star-gold));
+  filter: drop-shadow(var(--star-gold-glyph-shadow, none));
+}
+
 .stat-pill.is-gold #stat-daily-star-value {
   color: var(--star-gold);
 }
