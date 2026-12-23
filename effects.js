@@ -354,6 +354,85 @@ export function triggerLotteryJackpotCelebration(theme = "dark") {
   });
 }
 
+/**
+ * Golden multi-wave celebration when completing a Perfect Week on Sunday.
+ */
+export function triggerPerfectWeekCelebration(originEl = null) {
+  if (prefersReducedMotion()) return;
+
+  const calendarCard = document.querySelector(".calendar-card");
+  const starPill = document.getElementById("stat-pill-daily-star");
+  const waveConfigs = [
+    { delay: 0, count: 44, spread: 165, el: originEl || starPill },
+    { delay: 170, count: 38, spread: 210, el: calendarCard || originEl }
+  ];
+  const goldColors = [
+    "#eab308", // Rich gold
+    "#f59e0b", // Warm amber
+    "#fde047", // Bright sun gold
+    "#fef08a", // Pale champagne
+    "#d97706", // Burnished gold
+    "#fbbf24"  // Trophy gold
+  ];
+  const glyphs = ["★", "✦", "★"];
+
+  waveConfigs.forEach(({ delay, count, spread, el }) => {
+    setTimeout(() => {
+      let cx = window.innerWidth / 2;
+      let cy = window.innerHeight / 2.6;
+      if (el && typeof el.getBoundingClientRect === "function") {
+        const rect = el.getBoundingClientRect();
+        if (rect.width > 0 || rect.height > 0) {
+          cx = rect.left + rect.width / 2;
+          cy = rect.top + rect.height / 2;
+        }
+      }
+
+      const layer = document.createElement("div");
+      layer.className = "confetti-burst-layer";
+      layer.setAttribute("aria-hidden", "true");
+
+      for (let i = 0; i < count; i++) {
+        const piece = document.createElement("span");
+        piece.className = "confetti-piece";
+        const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.4;
+        const distance = 65 + Math.random() * spread;
+        const dx = Math.round(Math.cos(angle) * distance);
+        const dy = Math.round(Math.sin(angle) * distance - 28);
+        const rot = Math.round((Math.random() - 0.5) * 680);
+        const isCircle = i % 3 === 0;
+        const isStarGlyph = i % 2 === 0;
+        const w = isCircle ? 8 : 7 + Math.round(Math.random() * 5);
+        const h = isCircle ? 8 : 4 + Math.round(Math.random() * 5);
+        const dur = 1250 + Math.round(Math.random() * 480);
+        const pDelay = Math.round(Math.random() * 90);
+
+        if (isStarGlyph) {
+          piece.classList.add("is-star-glyph");
+          piece.textContent = glyphs[(i / 2) % glyphs.length];
+          piece.style.setProperty("--glyph-size", `${12 + (i % 5)}px`);
+        }
+
+        piece.style.setProperty("--x", `${cx}px`);
+        piece.style.setProperty("--y", `${cy}px`);
+        piece.style.setProperty("--dx", `${dx}px`);
+        piece.style.setProperty("--dy", `${dy}px`);
+        piece.style.setProperty("--rot", `${rot}deg`);
+        piece.style.setProperty("--w", `${w}px`);
+        piece.style.setProperty("--h", `${h}px`);
+        piece.style.setProperty("--r", isCircle ? "50%" : "2px");
+        piece.style.setProperty("--c", goldColors[i % goldColors.length]);
+        piece.style.setProperty("--dur", `${dur}ms`);
+        piece.style.setProperty("--delay", `${pDelay}ms`);
+        layer.appendChild(piece);
+      }
+
+      document.body.appendChild(layer);
+      setTimeout(() => layer.remove(), 1950);
+    }, delay);
+  });
+}
+
 export function triggerStatPillBump(valueElId, bumpClass) {
   if (prefersReducedMotion()) return;
   const el = document.getElementById(valueElId);

@@ -45,6 +45,7 @@ import {
   getActiveYesterdayDailyCatchUp,
   getStarStatusForDate as getStarStatusForDateInState,
   computeStreakAndFreezes as computeStreakAndFreezesPure,
+  computePerfectWeeks as computePerfectWeeksPure,
   getTodayStarProgress as getTodayStarProgressInState,
   getNextProcrastinationTarget,
   pickWeightedItem,
@@ -63,6 +64,7 @@ import {
   spawnConfettiBurst as spawnConfettiBurstFx,
   triggerBigProcrastinationCelebration,
   triggerLotteryJackpotCelebration as triggerLotteryJackpotCelebrationFx,
+  triggerPerfectWeekCelebration as triggerPerfectWeekCelebrationFx,
   animateStatBumps as animateStatBumpsFx
 } from "./effects.js";
 import { createCalendarController } from "./calendar.js";
@@ -125,11 +127,15 @@ let scheduledViewMode = "today"; // "today" | "upcoming"
 let editingScheduledTaskId = null;
 let stateVersion = 0;
 let streakCache = { key: "", result: null };
+let perfectWeeksCache = { key: "", result: null };
+const CELEBRATED_PERFECT_WEEKS_KEY = "decideForMe_celebratedPerfectWeeks_v1";
 
 function invalidateStreakCache() {
   stateVersion++;
   streakCache.key = "";
   streakCache.result = null;
+  perfectWeeksCache.key = "";
+  perfectWeeksCache.result = null;
 }
 
 // Calendar navigation state (initialized to logical today)
@@ -405,6 +411,63 @@ function computeStreakAndFreezes(nowObj = new Date()) {
   const result = computeStreakAndFreezesPure(state, nowObj);
   streakCache = { key: cacheKey, result };
   return result;
+}
+
+function computePerfectWeeks() {
+  const cacheKey = String(stateVersion);
+  if (perfectWeeksCache.key === cacheKey && perfectWeeksCache.result) {
+    return perfectWeeksCache.result;
+  }
+  const result = computePerfectWeeksPure(state);
+  perfectWeeksCache = { key: cacheKey, result };
+  return result;
+}
+
+function isTodayPerfectWeekSunday(nowObj = new Date()) {
+  const todayObj = getLogicalTodayDate(nowObj);
+  if (todayObj.getDay() !== 0) return false;
+  return computePerfectWeeks().perfectWeekSundays.has(toLocalDateStr(todayObj));
+}
+
+function hasCelebratedPerfectWeekSunday(sundayStr) {
+  try {
+    const raw = localStorage.getItem(CELEBRATED_PERFECT_WEEKS_KEY);
+    if (!raw) return false;
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) && arr.includes(sundayStr);
+  } catch {
+    return false;
+  }
+}
+
+function markPerfectWeekSundayCelebrated(sundayStr) {
+  try {
+    const raw = localStorage.getItem(CELEBRATED_PERFECT_WEEKS_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    const list = Array.isArray(arr) ? arr : [];
+    if (!list.includes(sundayStr)) {
+      list.push(sundayStr);
+      if (list.length > 60) list.splice(0, list.length - 60);
+      localStorage.setItem(CELEBRATED_PERFECT_WEEKS_KEY, JSON.stringify(list));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function announcePerfectWeekIfEarned(wasPerfectBefore, originEl = null) {
+  if (wasPerfectBefore) return false;
+  if (!isTodayPerfectWeekSunday()) return false;
+  const todayStr = getLogicalTodayStr();
+  if (hasCelebratedPerfectWeekSunday(todayStr)) return false;
+
+  markPerfectWeekSundayCelebrated(todayStr);
+  triggerPerfectWeekCelebrationFx(originEl);
+  trackAnalyticsEvent("perfect_week_earned", {
+    total_perfect_weeks: computePerfectWeeks().totalPerfectWeeks
+  });
+  showToast("🏆 Perfect Week! 7 clean Gold Stars Mon–Sun!", { durationMs: 5000 });
+  return true;
 }
 
 function announceFreezeIfEarned(prevFreezes) {
@@ -2300,6 +2363,7 @@ function logActivityCompletion(item, list, dateStr = getLogicalTodayStr(), origi
   const wasGoldToday =
     dateStr === todayStr &&
     getStarStatusForDate(todayStr, state.logs.filter((l) => l.date === todayStr).length > 1).hasGoldStar;
+  const wasPerfectBefore = dateStr === todayStr && wasGoldToday && isTodayPerfectWeekSunday();
 
   if (dateStr === todayStr) {
     evaluateTodayDailyStar(false);
@@ -2315,7 +2379,13 @@ function logActivityCompletion(item, list, dateStr = getLogicalTodayStr(), origi
   spawnConfettiBurst(originEl, resolvedColor);
   renderAll();
   animateStatBumps(prevStats);
-  if (dateStr === todayStr && !wasGoldToday && todayStarAfter && todayStarAfter.hasGoldStar) {
+  const celebratedPerfectWeek =
+    dateStr === todayStr && announcePerfectWeekIfEarned(wasPerfectBefore, originEl);
+  if (celebratedPerfectWeek) {
+    if (!wasGoldToday && todayStarAfter && todayStarAfter.hasGoldStar) {
+      trackAnalyticsEvent("daily_star_earned", { star_type: "gold" });
+    }
+  } else if (dateStr === todayStr && !wasGoldToday && todayStarAfter && todayStarAfter.hasGoldStar) {
     trackAnalyticsEvent("daily_star_earned", { star_type: "gold" });
     showToast(`Completed "${item.title}"! ★ Upgraded to Gold Daily Star!`);
   } else if (
@@ -2340,6 +2410,9 @@ const calendarController = createCalendarController({
     if (typeof next.selectedDateStr === "string") selectedDateStr = next.selectedDateStr;
   },
   computeStreakAndFreezes,
+  computePerfectWeeks,
+  isTodayPerfectWeekSunday,
+  announcePerfectWeekIfEarned,
   getListColor,
   getStatsSnapshot,
   animateStatBumps,
@@ -2492,6 +2565,12 @@ function renderStatsAndInsights() {
   }
 
   document.getElementById("total-alltime-count").textContent = `${state.logs.length} total`;
+
+  const { totalPerfectWeeks, bestConsecutivePerfectWeeks } = computePerfectWeeks();
+  const pwTotalEl = document.getElementById("insights-pw-total");
+  const pwBestEl = document.getElementById("insights-pw-best");
+  if (pwTotalEl) pwTotalEl.textContent = String(totalPerfectWeeks);
+  if (pwBestEl) pwBestEl.textContent = String(bestConsecutivePerfectWeeks);
 
   const currentTitleByItemId = new Map();
   state.lists.forEach((list) => {
@@ -2977,6 +3056,7 @@ function bindDelegatedListContainers() {
       if (e.target.closest(".log-daily-btn") || e.target.closest(".daily-task-title")) {
         checkAndPerformDailyReset(false);
         const prevStats = getStatsSnapshot();
+        const wasPerfectBefore = isTodayPerfectWeekSunday();
         task.doneToday = !task.doneToday;
         const linkedActivity = findActivityForDailyTask(task);
         if (linkedActivity) {
@@ -3008,9 +3088,9 @@ function bindDelegatedListContainers() {
             });
           }
         }
+        const dailyTargetEl = e.target.closest(".log-daily-btn") || li;
         if (task.doneToday) {
-          const targetEl = e.target.closest(".log-daily-btn") || li;
-          spawnConfettiBurst(targetEl, "#eab308");
+          spawnConfettiBurst(dailyTargetEl, "#eab308");
         }
         evaluateTodayDailyStar(true);
         saveState();
@@ -3019,6 +3099,9 @@ function bindDelegatedListContainers() {
         }
         renderAll();
         animateStatBumps(prevStats);
+        if (task.doneToday) {
+          announcePerfectWeekIfEarned(wasPerfectBefore, dailyTargetEl);
+        }
         announceFreezeIfEarned(prevStats.availableFreezes);
       } else if (e.target.closest(".edit-daily-btn")) {
         openInputModal({
@@ -3091,6 +3174,7 @@ function bindDelegatedListContainers() {
           currentToday,
           state.logs.some((l) => l.date === currentToday)
         ).hasGoldStar;
+        const wasPerfectBefore = !activeIsAhead && isTodayPerfectWeekSunday();
 
         if (!task.completedDates || typeof task.completedDates !== "object") {
           task.completedDates = {};
@@ -3131,10 +3215,20 @@ function bindDelegatedListContainers() {
         renderStatsAndInsights();
         animateStatBumps(prevStats);
 
+        const schedTargetEl = e.target.closest(".log-sched-btn") || li;
+        const celebratedPerfectWeek =
+          markedDoneNow &&
+          !activeIsAhead &&
+          announcePerfectWeekIfEarned(wasPerfectBefore, schedTargetEl);
+
         if (markedDoneNow && activeIsAhead) {
           const dObj = parseLocalDateStr(activeTargetDate);
           const dLabel = `${SHORT_MONTH_NAMES[dObj.getMonth()]} ${dObj.getDate()}`;
           showToast(`Completed "${task.title}" ahead of schedule (for ${dLabel})!`);
+        } else if (celebratedPerfectWeek) {
+          if (!wasGold && nowGold) {
+            trackAnalyticsEvent("daily_star_earned", { star_type: "gold" });
+          }
         } else if (!wasGold && nowGold) {
           trackAnalyticsEvent("daily_star_earned", { star_type: "gold" });
           showToast(`Completed "${task.title}"! ⭐ Gold Daily Star earned!`);

@@ -731,6 +731,92 @@ export function computeStreakAndFreezes(state, nowObj = new Date()) {
   };
 }
 
+/**
+ * Computes all completed Perfect Weeks (Monday–Sunday where all 7 days earned
+ * a clean Gold Star with zero Streak Freezes, zero Travel Mode days, and zero
+ * Yesterday Catch-Up days).
+ */
+export function computePerfectWeeks(state) {
+  const logs = Array.isArray(state?.logs) ? state.logs : [];
+  const dailyStarsByDate = state?.dailyStarsByDate || {};
+  const activityDates = new Set(
+    logs
+      .map((l) => l?.date)
+      .filter((dStr) => typeof dStr === "string" && /^\d{4}-\d{2}-\d{2}$/.test(dStr))
+  );
+
+  const cleanGoldDates = new Set();
+  const candidateMondays = new Set();
+
+  Object.keys(dailyStarsByDate).forEach((dStr) => {
+    if (!dailyStarsByDate[dStr]) return;
+    if (typeof dStr !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(dStr)) return;
+    if (!activityDates.has(dStr)) return;
+    if (isTravelDate(state, dStr)) return;
+    if (isCatchUpDate(state, dStr)) return;
+    if (!areAllScheduledTasksDoneForDate(state, dStr)) return;
+
+    cleanGoldDates.add(dStr);
+    const utcDay = new Date(parseUtcDateMs(dStr)).getUTCDay();
+    const mondayOffset = -((utcDay + 6) % 7);
+    candidateMondays.add(getAdjacentDateStr(dStr, mondayOffset));
+  });
+
+  const sortedMondays = Array.from(candidateMondays).sort();
+  const perfectWeeks = [];
+  const perfectWeekMondays = new Set();
+  const perfectWeekSundays = new Set();
+  const perfectWeekDates = new Set();
+
+  sortedMondays.forEach((mondayStr) => {
+    const weekDates = [];
+    for (let offset = 0; offset < 7; offset++) {
+      const dStr = getAdjacentDateStr(mondayStr, offset);
+      if (!cleanGoldDates.has(dStr)) return;
+      weekDates.push(dStr);
+    }
+    const sundayStr = weekDates[6];
+    perfectWeeks.push({
+      mondayStr,
+      sundayStr,
+      sundayMonthPrefix: sundayStr.slice(0, 7)
+    });
+    perfectWeekMondays.add(mondayStr);
+    perfectWeekSundays.add(sundayStr);
+    weekDates.forEach((dStr) => perfectWeekDates.add(dStr));
+  });
+
+  let bestConsecutivePerfectWeeks = 0;
+  let currentRun = 0;
+  let prevMondayStr = null;
+  perfectWeeks.forEach(({ mondayStr }) => {
+    if (prevMondayStr && getAdjacentDateStr(prevMondayStr, 7) === mondayStr) {
+      currentRun++;
+    } else {
+      currentRun = 1;
+    }
+    if (currentRun > bestConsecutivePerfectWeeks) {
+      bestConsecutivePerfectWeeks = currentRun;
+    }
+    prevMondayStr = mondayStr;
+  });
+
+  return {
+    perfectWeeks,
+    perfectWeekMondays,
+    perfectWeekSundays,
+    perfectWeekDates,
+    totalPerfectWeeks: perfectWeeks.length,
+    bestConsecutivePerfectWeeks
+  };
+}
+
+export function countPerfectWeeksInMonth(perfectWeeksData, year, monthIndex) {
+  const list = Array.isArray(perfectWeeksData?.perfectWeeks) ? perfectWeeksData.perfectWeeks : [];
+  const monthPrefix = `${year}-${String(monthIndex + 1).padStart(2, "0")}`;
+  return list.filter((w) => w.sundayMonthPrefix === monthPrefix).length;
+}
+
 export function getTodayStarProgress(state, nowObj = new Date()) {
   const todayStr = getLogicalTodayStr(nowObj);
   const dailyTasks = Array.isArray(state?.dailyTasks) ? state.dailyTasks : [];

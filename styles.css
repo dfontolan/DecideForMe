@@ -34,6 +34,8 @@
   --star-bronze-glyph-filter: drop-shadow(0 0 3px rgba(217, 119, 6, 0.35));
   --star-bronze-bg: rgba(217, 119, 6, 0.16);
   --freeze-cyan: #38bdf8;
+  --freeze-glyph: var(--freeze-cyan);
+  --freeze-glyph-filter: drop-shadow(0 0 3px rgba(56, 189, 248, 0.35));
   --freeze-bg: rgba(56, 189, 248, 0.15);
   --travel-accent: #a78bfa;
   --travel-bg: rgba(167, 139, 250, 0.16);
@@ -365,8 +367,10 @@
   --star-bronze: #9a3412;
   --star-bronze-glyph-filter: none;
   --star-bronze-bg: rgba(154, 52, 18, 0.13);
-  --freeze-cyan: #0369a1;
-  --freeze-bg: rgba(2, 132, 199, 0.12);
+  --freeze-cyan: #0284c7;
+  --freeze-glyph: #0ea5e9;
+  --freeze-glyph-filter: none;
+  --freeze-bg: rgba(14, 165, 233, 0.14);
   --travel-accent: #6d28d9;
   --travel-bg: rgba(109, 40, 217, 0.12);
   --danger: #c81e45;
@@ -488,8 +492,10 @@
   --star-bronze: #8f3718;
   --star-bronze-glyph-filter: none;
   --star-bronze-bg: rgba(143, 55, 24, 0.14);
-  --freeze-cyan: #0369a1;
-  --freeze-bg: rgba(2, 132, 199, 0.13);
+  --freeze-cyan: #0284c7;
+  --freeze-glyph: #0ea5e9;
+  --freeze-glyph-filter: none;
+  --freeze-bg: rgba(14, 165, 233, 0.15);
   --travel-accent: #6d28d9;
   --travel-bg: rgba(109, 40, 217, 0.12);
   --danger: #be123c;
@@ -727,7 +733,9 @@
   --star-bronze: #8c2d0c;
   --star-bronze-glyph-filter: none;
   --star-bronze-bg: #f5d6c6;
-  --freeze-cyan: #005570;
+  --freeze-cyan: #0077a8;
+  --freeze-glyph: #0288d1;
+  --freeze-glyph-filter: none;
   --freeze-bg: #d4f1f4;
   --travel-accent: #4b0082;
   --travel-bg: #e6dcf5;
@@ -3269,6 +3277,21 @@ body {
   color: var(--star-gold-glyph, var(--star-gold));
 }
 
+.calendar-perfect-week-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 700;
+  color: var(--star-gold-glyph, var(--star-gold));
+  background: color-mix(in srgb, var(--star-gold-glyph, var(--star-gold)) 14%, var(--bg-card-elevated));
+  border-color: color-mix(in srgb, var(--star-gold-glyph, var(--star-gold)) 58%, transparent);
+}
+
+.cal-pw-icon {
+  font-size: 0.82rem;
+  line-height: 1;
+}
+
 .calendar-controls {
   display: flex;
   align-items: center;
@@ -3361,10 +3384,28 @@ body {
   box-shadow: inset 0 2.5px 0 var(--star-gold-glyph, var(--star-gold)), 0 0 10px rgba(234, 179, 8, 0.16);
 }
 
+/* Completed Perfect Week Row (Mon–Sun all clean Gold Stars) */
+.cal-day.is-perfect-week {
+  background: color-mix(in srgb, var(--star-gold-glyph, var(--star-gold)) 9%, var(--bg-card-elevated));
+  border-color: color-mix(in srgb, var(--star-gold-glyph, var(--star-gold)) 92%, transparent);
+  box-shadow:
+    inset 0 2.5px 0 var(--star-gold-glyph, var(--star-gold)),
+    inset 0 -1.5px 0 color-mix(in srgb, var(--star-gold-glyph, var(--star-gold)) 55%, transparent),
+    0 0 14px color-mix(in srgb, var(--star-gold-glyph, var(--star-gold)) 22%, transparent);
+}
+
+.cal-day.is-perfect-week:hover {
+  background: color-mix(in srgb, var(--star-gold-glyph, var(--star-gold)) 14%, var(--bg-hover));
+}
+
+.cal-day.is-perfect-week.other-month {
+  opacity: 0.52;
+}
+
 /* Frozen Bridge Day (Streak protected by Streak Freeze) */
 .cal-day.is-frozen {
-  border-color: color-mix(in srgb, var(--freeze-cyan) 65%, transparent);
-  box-shadow: inset 0 2.5px 0 var(--freeze-cyan), 0 0 10px rgba(56, 189, 248, 0.14);
+  border-color: color-mix(in srgb, var(--freeze-glyph, var(--freeze-cyan)) 70%, transparent);
+  box-shadow: inset 0 2.5px 0 var(--freeze-glyph, var(--freeze-cyan)), 0 0 10px rgba(56, 189, 248, 0.14);
 }
 
 /* Travel Mode Day (Streak paused & protected) */
@@ -3397,12 +3438,12 @@ body {
 }
 
 .cal-day.chain-left-frozen::before {
-  background: var(--freeze-cyan);
+  background: var(--freeze-glyph, var(--freeze-cyan));
   box-shadow: 0 0 6px rgba(56, 189, 248, 0.45);
 }
 
 .cal-day.chain-right-frozen::after {
-  background: var(--freeze-cyan);
+  background: var(--freeze-glyph, var(--freeze-cyan));
   box-shadow: 0 0 6px rgba(56, 189, 248, 0.45);
 }
 
@@ -3494,10 +3535,18 @@ body {
 }
 
 .cal-freeze-inline {
-  color: var(--freeze-cyan);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--freeze-glyph, var(--freeze-cyan));
   font-size: 0.74rem;
   line-height: 1;
-  filter: drop-shadow(0 0 3px rgba(56, 189, 248, 0.35));
+  filter: var(--freeze-glyph-filter, drop-shadow(0 0 3px rgba(56, 189, 248, 0.35)));
+}
+
+.cal-freeze-inline .ui-icon {
+  width: 1.05em;
+  height: 1.05em;
 }
 
 .cal-travel-inline {
@@ -3512,6 +3561,12 @@ body {
   font-size: 0.7rem;
   line-height: 1;
   filter: drop-shadow(0 0 3px color-mix(in srgb, var(--star-gold) 35%, transparent));
+}
+
+.cal-perfect-week-inline {
+  font-size: 0.72rem;
+  line-height: 1;
+  cursor: default;
 }
 
 .cal-reroll-inline {
@@ -3606,14 +3661,21 @@ body {
 }
 
 .cal-freeze-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   font-size: 0.72rem;
   padding: 1px 6px;
   border-radius: 4px;
   background: var(--freeze-bg);
   color: var(--freeze-cyan);
-  border: 1px solid color-mix(in srgb, var(--freeze-cyan) 42%, transparent);
+  border: 1px solid color-mix(in srgb, var(--freeze-glyph, var(--freeze-cyan)) 48%, transparent);
   font-weight: 700;
   line-height: 1.25;
+}
+
+.cal-freeze-tag .ui-icon {
+  color: var(--freeze-glyph, var(--freeze-cyan));
 }
 
 .cal-travel-tag {
@@ -3901,9 +3963,22 @@ body {
   box-shadow: inset 3px 0 0 var(--star-gold-glyph, var(--star-gold)), 0 0 12px rgba(234, 179, 8, 0.14);
 }
 
+.calendar-grid.week-view.is-perfect-week-view {
+  padding: 6px;
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in srgb, var(--star-gold-glyph, var(--star-gold)) 62%, transparent);
+  background: color-mix(in srgb, var(--star-gold-glyph, var(--star-gold)) 6%, transparent);
+  box-shadow: 0 0 18px color-mix(in srgb, var(--star-gold-glyph, var(--star-gold)) 14%, transparent);
+}
+
+.week-day-row.is-perfect-week {
+  background: color-mix(in srgb, var(--star-gold-glyph, var(--star-gold)) 7%, var(--bg-card-elevated));
+  border-color: color-mix(in srgb, var(--star-gold-glyph, var(--star-gold)) 90%, transparent);
+}
+
 .week-day-row.is-frozen {
-  border-color: color-mix(in srgb, var(--freeze-cyan) 65%, transparent);
-  box-shadow: inset 3px 0 0 var(--freeze-cyan), 0 0 12px rgba(56, 189, 248, 0.12);
+  border-color: color-mix(in srgb, var(--freeze-glyph, var(--freeze-cyan)) 70%, transparent);
+  box-shadow: inset 3px 0 0 var(--freeze-glyph, var(--freeze-cyan)), 0 0 12px rgba(56, 189, 248, 0.12);
 }
 
 .week-day-row.is-travel {
@@ -3936,7 +4011,7 @@ body {
 
 .week-day-row.is-frozen.chain-prev::before,
 .week-day-row.is-frozen.chain-next::after {
-  background: var(--freeze-cyan);
+  background: var(--freeze-glyph, var(--freeze-cyan));
   box-shadow: 0 0 6px rgba(56, 189, 248, 0.45);
 }
 
@@ -4243,6 +4318,56 @@ body {
   background: var(--success-bg);
   color: var(--success);
   vertical-align: middle;
+}
+
+/* Perfect Weeks Summary Strip inside Insights Card */
+.insights-perfect-weeks {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--star-gold-glyph, var(--star-gold)) 9%, var(--bg-card-elevated));
+  border: 1px solid color-mix(in srgb, var(--star-gold-glyph, var(--star-gold)) 42%, transparent);
+}
+
+.insights-pw-stat {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.insights-pw-icon {
+  font-size: 1.25rem;
+  line-height: 1;
+}
+
+.insights-pw-copy {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+
+.insights-pw-value {
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--star-gold-glyph, var(--star-gold));
+}
+
+.insights-pw-label {
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.insights-pw-divider {
+  width: 1px;
+  height: 26px;
+  background: color-mix(in srgb, var(--star-gold-glyph, var(--star-gold)) 30%, var(--border-subtle));
+  flex-shrink: 0;
 }
 
 /* Top Activities Breakdown */

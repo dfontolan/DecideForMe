@@ -23,14 +23,20 @@ import {
   isScheduledTaskDoneOnCalendarDate,
   formatScheduledTaskMeta,
   isCatchUpDate,
-  getStarStatusForDate
+  getStarStatusForDate,
+  countPerfectWeeksInMonth
 } from "./logic.js";
+
+const ICON_SNOWFLAKE_SVG = `<svg class="ui-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="2" x2="12" y2="22"></line><line x1="3.34" y1="7" x2="20.66" y2="17"></line><line x1="20.66" y1="7" x2="3.34" y2="17"></line><polyline points="9.5 4.5 12 7 14.5 4.5"></polyline><polyline points="9.5 19.5 12 17 14.5 19.5"></polyline><polyline points="4.25 10.4 7.67 9.5 6.75 6.1"></polyline><polyline points="19.75 13.6 16.33 14.5 17.25 17.9"></polyline><polyline points="17.25 6.1 16.33 9.5 19.75 10.4"></polyline><polyline points="6.75 17.9 7.67 14.5 4.25 13.6"></polyline></svg>`;
 
 export function createCalendarController({
   getState,
   getCalView,
   setCalView,
   computeStreakAndFreezes,
+  computePerfectWeeks,
+  isTodayPerfectWeekSunday,
+  announcePerfectWeekIfEarned,
   getListColor,
   getStatsSnapshot,
   animateStatBumps,
@@ -231,6 +237,10 @@ export function createCalendarController({
     isFrozen,
     isTravelDay = false,
     isCatchUp = false,
+    isPerfectWeekDay = false,
+    isPerfectWeekSunday = false,
+    isPerfectWeekStart = false,
+    isPerfectWeekEnd = false,
     isStreakDay,
     chainLeft,
     chainRight,
@@ -253,6 +263,9 @@ export function createCalendarController({
       "cal-day",
       dayLogs.length > 0 ? "has-logs" : "",
       isStreakDay ? "is-streak-day" : "",
+      isPerfectWeekDay ? "is-perfect-week" : "",
+      isPerfectWeekStart ? "pw-row-start" : "",
+      isPerfectWeekEnd ? "pw-row-end" : "",
       isFrozen ? "is-frozen" : "",
       isTravelDay ? "is-travel" : "",
       chainLeft ? "chain-left" : "",
@@ -277,9 +290,10 @@ export function createCalendarController({
         <span class="cal-day-num">${dayNum}</span>
         <span class="cal-day-badges">
           ${dayNote ? `<span class="cal-note-inline" aria-label="Daily note"><svg class="ui-icon" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg></span>` : ""}
-          ${isFrozen ? `<span class="cal-freeze-inline" aria-label="Streak Freeze used">❄️</span>` : ""}
+          ${isFrozen ? `<span class="cal-freeze-inline" aria-label="Streak Freeze used">${ICON_SNOWFLAKE_SVG}</span>` : ""}
           ${isTravelDay ? `<span class="cal-travel-inline" aria-label="Travel Mode day">✈️</span>` : ""}
           ${isCatchUp ? `<span class="cal-catchup-inline" aria-label="Yesterday catch-up used">⏳</span>` : ""}
+          ${isPerfectWeekSunday ? `<span class="cal-perfect-week-inline" aria-label="Perfect Week completed">🏆</span>` : ""}
           ${hasGoldStar ? `<span class="cal-star-inline" aria-label="Gold Star: Daily Tasks, Scheduled Tasks and activity completed">★</span>` : ""}
           ${hasSilverStar ? `<span class="cal-star-inline is-silver" aria-label="Silver Star: Daily and Scheduled Tasks completed">★</span>` : ""}
           ${hasBronzeStar ? `<span class="cal-star-inline is-bronze" aria-label="Bronze Star: Daily Tasks completed (scheduled tasks incomplete)">★</span>` : ""}
@@ -318,6 +332,13 @@ export function createCalendarController({
     if (catchUpEl) {
       catchUpEl.dataset.hasTooltip = "1";
       catchUpEl._tooltipHtml = `<div class="tooltip-item"><span>⏳</span><span>Daily Tasks marked done via next-day catch-up on ${escapeHtml(dateStr)}</span></div>`;
+    }
+
+    // Hover tooltip for the Perfect Week Sunday trophy
+    const pwEl = cell.querySelector(".cal-perfect-week-inline");
+    if (pwEl) {
+      pwEl.dataset.hasTooltip = "1";
+      pwEl._tooltipHtml = `<div class="tooltip-item"><span>🏆</span><span>Perfect Week! All 7 days Mon–Sun earned a clean Gold Star (no freezes, travel, or catch-up).</span></div>`;
     }
 
     // Hover tooltip for the Star indicator (Gold vs Silver vs Bronze)
@@ -467,6 +488,8 @@ export function createCalendarController({
     const titleEl = document.getElementById("calendar-period-title");
     const rerollSummaryEl = document.getElementById("calendar-reroll-summary");
     const starSummaryEl = document.getElementById("calendar-star-summary");
+    const perfectWeekSummaryEl = document.getElementById("calendar-perfect-week-summary");
+    const perfectWeekLabelEl = document.getElementById("cal-perfect-week-label");
     let periodRerollTotal = 0;
     let periodBronzeStars = 0;
     let periodSilverStars = 0;
@@ -479,11 +502,17 @@ export function createCalendarController({
       streakChainSet,
       streakDayNumByDate
     } = computeStreakAndFreezes();
+    const perfectWeeksData = computePerfectWeeks();
+    let isViewedWeekPerfect = false;
+    let viewedMonthPerfectWeeks = 0;
 
     if (isWeekView) {
       const selectedObj = parseLocalDateStr(selectedDateStr);
       const mondayObj = getMondayOfWeek(selectedObj);
       const sundayObj = new Date(mondayObj.getFullYear(), mondayObj.getMonth(), mondayObj.getDate() + 6);
+      const mondayStr = toLocalDateStr(mondayObj);
+      isViewedWeekPerfect = perfectWeeksData.perfectWeekMondays.has(mondayStr);
+      gridEl.classList.toggle("is-perfect-week-view", isViewedWeekPerfect);
 
       const startLabel = `${SHORT_MONTH_NAMES[mondayObj.getMonth()]} ${mondayObj.getDate()}`;
       const endLabel =
@@ -528,6 +557,7 @@ export function createCalendarController({
           "week-day-row",
           dayLogs.length > 0 ? "has-logs" : "",
           isStreakDay ? "is-streak-day" : "",
+          isViewedWeekPerfect ? "is-perfect-week" : "",
           isFrozen ? "is-frozen" : "",
           isTravelDay ? "is-travel" : "",
           chainPrev ? "chain-prev" : "",
@@ -542,7 +572,7 @@ export function createCalendarController({
 
         const badgesHtml = [
           isStreakDay && streakDayNum > 0 ? `<span class="cal-done-tag" title="Qualifying Streak Day #${streakDayNum}">🔥 Day ${streakDayNum}</span>` : "",
-          isFrozen ? `<span class="cal-freeze-tag" title="Streak Freeze automatically used on ${dateStr}">❄️ Freeze</span>` : "",
+          isFrozen ? `<span class="cal-freeze-tag" title="Streak Freeze automatically used on ${dateStr}">${ICON_SNOWFLAKE_SVG}<span>Freeze</span></span>` : "",
           isTravelDay ? `<span class="cal-travel-tag" title="Travel Mode active on ${dateStr} — streak paused &amp; protected">✈️ Travel</span>` : "",
           isCatchUp ? `<span class="cal-catchup-tag" title="Daily Tasks marked done via next-day catch-up on ${dateStr}">⏳ Catch-up</span>` : "",
           hasGoldStar ? `<span class="cal-star-tag" title="Gold Star: All Daily Tasks + Scheduled Tasks + Activity completed on ${dateStr}${isTravelDay ? " (Travel Mode — not added to streak)" : ""}">★</span>` : "",
@@ -613,6 +643,8 @@ export function createCalendarController({
 
       periodRerollTotal = weekRerollTotal;
     } else {
+      gridEl.classList.remove("is-perfect-week-view");
+      viewedMonthPerfectWeeks = countPerfectWeeksInMonth(perfectWeeksData, calYear, calMonth);
       titleEl.textContent = `${MONTH_NAMES[calMonth]} ${calYear}`;
 
       const firstDayObj = new Date(calYear, calMonth, 1);
@@ -675,8 +707,12 @@ export function createCalendarController({
         const isTravelDay = travelDates.has(dateStr);
         const isCatchUp = isCatchUpDate(state, dateStr);
         const isStreakDay = qualifyingSet.has(dateStr);
+        const isPerfectWeekDay = perfectWeeksData.perfectWeekDates.has(dateStr);
         const isChainNode = streakChainSet.has(dateStr);
         const colIndex = i % 7;
+        const isPerfectWeekSunday = isPerfectWeekDay && colIndex === 6;
+        const isPerfectWeekStart = isPerfectWeekDay && colIndex === 0;
+        const isPerfectWeekEnd = isPerfectWeekDay && colIndex === 6;
         const prevDateStr = getAdjacentDateStr(dateStr, -1);
         const nextDateStr = getAdjacentDateStr(dateStr, 1);
         const chainLeft = isChainNode && colIndex > 0 && streakChainSet.has(prevDateStr);
@@ -703,6 +739,10 @@ export function createCalendarController({
           isFrozen,
           isTravelDay,
           isCatchUp,
+          isPerfectWeekDay,
+          isPerfectWeekSunday,
+          isPerfectWeekStart,
+          isPerfectWeekEnd,
           isStreakDay,
           chainLeft,
           chainRight,
@@ -747,6 +787,19 @@ export function createCalendarController({
     if (bronzeCountEl) bronzeCountEl.textContent = String(periodBronzeStars);
     if (silverCountEl) silverCountEl.textContent = String(periodSilverStars);
     if (goldCountEl) goldCountEl.textContent = String(periodGoldStars);
+
+    if (perfectWeekSummaryEl && perfectWeekLabelEl) {
+      if (isWeekView) {
+        perfectWeekSummaryEl.classList.toggle("hidden", !isViewedWeekPerfect);
+        perfectWeekLabelEl.textContent = "Perfect Week";
+        perfectWeekSummaryEl.title =
+          "Perfect Week! All 7 days Mon–Sun earned a clean Gold Star (no freezes, travel, or catch-up).";
+      } else {
+        perfectWeekSummaryEl.classList.toggle("hidden", viewedMonthPerfectWeeks === 0);
+        perfectWeekLabelEl.textContent = String(viewedMonthPerfectWeeks);
+        perfectWeekSummaryEl.title = `${viewedMonthPerfectWeeks} Perfect Week${viewedMonthPerfectWeeks === 1 ? "" : "s"} completed in ${MONTH_NAMES[calMonth]} ${calYear} (counted by Sunday)`;
+      }
+    }
   }
 
   function renderDayInspector() {
@@ -1162,6 +1215,10 @@ export function createCalendarController({
 
         const prevStats = getStatsSnapshot();
         const currentToday = getLogicalTodayStr();
+        const wasPerfectBefore =
+          dateStr === currentToday &&
+          typeof isTodayPerfectWeekSunday === "function" &&
+          isTodayPerfectWeekSunday();
         if (!task.completedDates || typeof task.completedDates !== "object") {
           task.completedDates = {};
         }
@@ -1198,6 +1255,9 @@ export function createCalendarController({
         }
         renderAll();
         animateStatBumps(prevStats);
+        if (dateStr === currentToday && markedDoneNow && typeof announcePerfectWeekIfEarned === "function") {
+          announcePerfectWeekIfEarned(wasPerfectBefore, toggleBtn);
+        }
         openCalendarDayPopover(dateStr);
       });
     }

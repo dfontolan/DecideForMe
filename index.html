@@ -469,6 +469,9 @@
                   <span class="cal-summary-star" title="Silver stars"><span class="cal-summary-star-icon is-silver" aria-hidden="true">★</span><span id="cal-month-silver-count">0</span></span>
                   <span class="cal-summary-star" title="Gold stars"><span class="cal-summary-star-icon is-gold" aria-hidden="true">★</span><span id="cal-month-gold-count">0</span></span>
                 </span>
+                <span class="badge calendar-perfect-week-badge hidden" id="calendar-perfect-week-summary" title="Perfect Weeks earned in this period">
+                  <span class="cal-pw-icon" aria-hidden="true">🏆</span><span id="cal-perfect-week-label">0</span>
+                </span>
                 <span class="badge hidden" id="calendar-reroll-summary" title="Total re-rolls in this calendar period">
                   🎲 0
                 </span>
@@ -585,6 +588,22 @@
           </div>
           <div class="collapsible-card-body" id="insights-card-body">
             <div class="collapsible-card-inner">
+              <div class="insights-perfect-weeks" id="insights-perfect-weeks" title="Clean Monday–Sunday weeks with 7 Gold Stars and zero freezes, travel, or catch-up days">
+                <div class="insights-pw-stat">
+                  <span class="insights-pw-icon" aria-hidden="true">🏆</span>
+                  <div class="insights-pw-copy">
+                    <span class="insights-pw-value" id="insights-pw-total">0</span>
+                    <span class="insights-pw-label">Perfect Weeks</span>
+                  </div>
+                </div>
+                <div class="insights-pw-divider" aria-hidden="true"></div>
+                <div class="insights-pw-stat">
+                  <div class="insights-pw-copy">
+                    <span class="insights-pw-value" id="insights-pw-best">0</span>
+                    <span class="insights-pw-label">Best Consecutive</span>
+                  </div>
+                </div>
+              </div>
               <div class="top-activities-list" id="top-activities-list">
                 <!-- Populated by app.js -->
               </div>
@@ -794,7 +813,7 @@
         <div>
           <div class="about-title-row">
             <h3 id="modal-about-title">DecideForMe</h3>
-            <span class="badge about-version-badge">v1.4.0.107</span>
+            <span class="badge about-version-badge">v1.4.0.109</span>
           </div>
           <p class="text-muted small">Activity Picker, Task Tracker &amp; Habit Logger</p>
         </div>
@@ -807,7 +826,7 @@
       <dl class="about-meta-list">
         <div class="about-meta-row">
           <dt>Version</dt>
-          <dd>1.4.0.107</dd>
+          <dd>1.4.0.109</dd>
         </div>
         <div class="about-meta-row">
           <dt>Author</dt>
