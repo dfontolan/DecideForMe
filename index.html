@@ -382,6 +382,16 @@
 
         <div class="collapsible-card-body" id="daily-tasks-card-body">
           <div class="collapsible-card-inner">
+            <div class="daily-catchup-banner hidden" id="daily-catchup-banner" role="status" aria-live="polite">
+              <div class="daily-catchup-copy">
+                <span class="daily-catchup-title" id="daily-catchup-title">Forgot to finish yesterday?</span>
+                <span class="daily-catchup-sub" id="daily-catchup-sub">You checked 0/0 daily tasks yesterday.</span>
+              </div>
+              <div class="daily-catchup-actions">
+                <button type="button" class="btn btn-primary btn-xs" id="btn-daily-catchup-confirm">Mark Yesterday Done</button>
+                <button type="button" class="btn-icon daily-catchup-dismiss" id="btn-daily-catchup-dismiss" title="Dismiss" aria-label="Dismiss yesterday reminder">✕</button>
+              </div>
+            </div>
             <form class="inline-quick-add" id="form-quick-add-daily">
               <input
                 type="text"
@@ -783,7 +793,7 @@
         <div>
           <div class="about-title-row">
             <h3 id="modal-about-title">DecideForMe</h3>
-            <span class="badge about-version-badge">v1.4.0.103</span>
+            <span class="badge about-version-badge">v1.4.0.104</span>
           </div>
           <p class="text-muted small">Activity Picker, Task Tracker &amp; Habit Logger</p>
         </div>
@@ -796,7 +806,7 @@
       <dl class="about-meta-list">
         <div class="about-meta-row">
           <dt>Version</dt>
-          <dd>1.4.0.103</dd>
+          <dd>1.4.0.104</dd>
         </div>
         <div class="about-meta-row">
           <dt>Author</dt>

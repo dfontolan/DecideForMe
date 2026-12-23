@@ -41,6 +41,8 @@ import {
   formatScheduledTaskMeta,
   isTravelDate as isTravelDateInState,
   isTravelActiveToday as isTravelActiveTodayInState,
+  buildYesterdayDailyCatchUp,
+  getActiveYesterdayDailyCatchUp,
   getStarStatusForDate as getStarStatusForDateInState,
   computeStreakAndFreezes as computeStreakAndFreezesPure,
   getTodayStarProgress as getTodayStarProgressInState,
@@ -297,6 +299,9 @@ function checkAndPerformDailyReset(shouldRender = false, { skipCloud = false } =
   }
 
   if (state.lastDailyResetDate !== currentLogicalToday) {
+    // Capture yesterday's partial Daily Tasks completion (>= 50%) before wiping doneToday
+    state.yesterdayDailyCatchUp = buildYesterdayDailyCatchUp(state, currentLogicalToday);
+
     // Re-check all activities across all lists
     state.lists.forEach((list) => {
       list.items.forEach((item) => {
@@ -1598,6 +1603,20 @@ function renderDailyTasks() {
   progressBadgeEl.classList.toggle("badge-star-bronze", hasBronzeStarToday);
   progressBadgeEl.classList.remove("badge-success");
 
+  const catchUpBannerEl = document.getElementById("daily-catchup-banner");
+  const catchUpSubEl = document.getElementById("daily-catchup-sub");
+  if (catchUpBannerEl) {
+    const catchUp = getActiveYesterdayDailyCatchUp(state);
+    catchUpBannerEl.classList.toggle("hidden", !catchUp);
+    if (catchUp && catchUpSubEl) {
+      const { frozenDates } = computeStreakAndFreezes();
+      const usedFreeze = frozenDates.has(catchUp.date);
+      catchUpSubEl.textContent = usedFreeze
+        ? `You checked ${catchUp.doneCount}/${catchUp.totalCount} daily tasks yesterday (used a ❄️ Freeze).`
+        : `You checked ${catchUp.doneCount}/${catchUp.totalCount} daily tasks yesterday.`;
+    }
+  }
+
   if (total === 0) {
     listEl.innerHTML = `<li class="empty-state">Add your daily habits above to start earning ⭐ Star Badges!</li>`;
     return;
@@ -2875,7 +2894,71 @@ function bindDelegatedListContainers() {
     });
   }
 
-  // 2. Daily Tasks List
+  // 2. Daily Tasks List & Yesterday Catch-Up Nudge
+  document.getElementById("btn-daily-catchup-confirm")?.addEventListener("click", (e) => {
+    checkAndPerformDailyReset(false);
+    const catchUp = getActiveYesterdayDailyCatchUp(state);
+    if (!catchUp) {
+      renderDailyTasks();
+      return;
+    }
+    const catchUpSnapshot = { ...catchUp, dismissed: false };
+    const yesterdayStr = catchUp.date;
+    const prevStats = getStatsSnapshot();
+    const prevStreakInfo = computeStreakAndFreezes();
+
+    state.dailyStarsByDate[yesterdayStr] = true;
+    clearDeletedIds(`star_${yesterdayStr}`);
+    state.yesterdayDailyCatchUp = null;
+
+    saveState();
+    const nextStreakInfo = computeStreakAndFreezes();
+    const hasActivityYesterday = state.logs.some((l) => l.date === yesterdayStr);
+    const yesterdayStar = getStarStatusForDate(yesterdayStr, hasActivityYesterday);
+    const starType = yesterdayStar.hasGoldStar
+      ? "gold"
+      : yesterdayStar.hasSilverStar
+        ? "silver"
+        : "bronze";
+    trackAnalyticsEvent("daily_star_earned", {
+      star_type: starType,
+      is_yesterday_catchup: true
+    });
+
+    spawnConfettiBurst(e.currentTarget, "#eab308");
+    renderAll();
+    animateStatBumps(prevStats);
+
+    const refundedFreeze =
+      prevStreakInfo.frozenDates.has(yesterdayStr) &&
+      !nextStreakInfo.frozenDates.has(yesterdayStr);
+    const restoredStreak = nextStreakInfo.currentStreak > prevStreakInfo.currentStreak;
+    const toastMsg = refundedFreeze
+      ? "⭐ Yesterday's Daily Tasks marked done — ❄️ Streak Freeze refunded!"
+      : restoredStreak
+        ? `⭐ Yesterday's Daily Tasks marked done — 🔥 ${nextStreakInfo.currentStreak}-day streak restored!`
+        : "⭐ Yesterday's Daily Tasks marked done!";
+
+    showToast(toastMsg, {
+      actionLabel: "Undo",
+      onAction: () => {
+        delete state.dailyStarsByDate[yesterdayStr];
+        recordDeletedIds(`star_${yesterdayStr}`);
+        state.yesterdayDailyCatchUp = catchUpSnapshot;
+        saveState();
+        renderAll();
+      }
+    });
+  });
+
+  document.getElementById("btn-daily-catchup-dismiss")?.addEventListener("click", () => {
+    if (state.yesterdayDailyCatchUp && typeof state.yesterdayDailyCatchUp === "object") {
+      state.yesterdayDailyCatchUp.dismissed = true;
+      saveState();
+    }
+    renderDailyTasks();
+  });
+
   const dailyListEl = document.getElementById("daily-tasks-list");
   if (dailyListEl) {
     dailyListEl.addEventListener("click", (e) => {

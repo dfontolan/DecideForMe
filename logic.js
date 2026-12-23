@@ -122,6 +122,7 @@ export function createDefaultState(nowObj = new Date()) {
     scheduledTasks: [], // One-time & repeating To-Do / Schedule tasks
     procrastinationTasks: [], // One-time procrastination tasks (vanish next day after completion)
     dailyStarsByDate: {}, // { "YYYY-MM-DD": true }
+    yesterdayDailyCatchUp: null, // { date: "YYYY-MM-DD", doneCount: number, totalCount: number, dismissed?: boolean }
     dailyNotesByDate: {}, // { "YYYY-MM-DD": string }
     travelMode: false, // Ongoing Travel Mode toggle (extends to each new day at 3:00 AM)
     travelDatesByDate: {}, // { "YYYY-MM-DD": true }
@@ -303,6 +304,18 @@ export function normalizeLoadedState(parsed, nowObj = new Date()) {
     const todayStr = getLogicalTodayStr(nowObj);
     parsed.travelDatesByDate[todayStr] = true;
   }
+
+  const logicalYesterdayStr = getAdjacentDateStr(getLogicalTodayStr(nowObj), -1);
+  const normalizedCatchUp = normalizeYesterdayDailyCatchUp(
+    parsed.yesterdayDailyCatchUp,
+    logicalYesterdayStr
+  );
+  parsed.yesterdayDailyCatchUp =
+    normalizedCatchUp &&
+    !parsed.dailyStarsByDate[logicalYesterdayStr] &&
+    !parsed.travelDatesByDate[logicalYesterdayStr]
+      ? normalizedCatchUp
+      : null;
 
   normalizeLists(parsed.lists);
   reconcileActivityDailyLinks(parsed);
@@ -490,6 +503,63 @@ export function isTravelDate(state, dateStr) {
 
 export function isTravelActiveToday(state, nowObj = new Date()) {
   return Boolean(state?.travelMode || isTravelDate(state, getLogicalTodayStr(nowObj)));
+}
+
+export function normalizeYesterdayDailyCatchUp(raw, expectedDateStr = null) {
+  if (!raw || typeof raw !== "object") return null;
+  if (typeof raw.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(raw.date)) return null;
+  if (expectedDateStr && raw.date !== expectedDateStr) return null;
+  const doneCount = Number(raw.doneCount);
+  const totalCount = Number(raw.totalCount);
+  if (!Number.isInteger(doneCount) || !Number.isInteger(totalCount) || totalCount <= 0) {
+    return null;
+  }
+  if (doneCount < 0 || doneCount >= totalCount || doneCount * 2 < totalCount) {
+    return null;
+  }
+  return {
+    date: raw.date,
+    doneCount,
+    totalCount,
+    dismissed: Boolean(raw.dismissed)
+  };
+}
+
+export function buildYesterdayDailyCatchUp(prevState, newLogicalTodayStr) {
+  if (!prevState || typeof prevState !== "object") return null;
+  if (typeof newLogicalTodayStr !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(newLogicalTodayStr)) {
+    return null;
+  }
+  const yesterdayStr = getAdjacentDateStr(newLogicalTodayStr, -1);
+  if (prevState.lastDailyResetDate !== yesterdayStr) return null;
+  if (prevState.dailyStarsByDate && prevState.dailyStarsByDate[yesterdayStr]) return null;
+  if (prevState.travelMode || isTravelDate(prevState, yesterdayStr)) return null;
+  const dailyTasks = Array.isArray(prevState.dailyTasks) ? prevState.dailyTasks : [];
+  const totalCount = dailyTasks.length;
+  if (totalCount === 0) return null;
+  const doneCount = dailyTasks.filter((t) => Boolean(t && t.doneToday)).length;
+  if (doneCount >= totalCount || doneCount * 2 < totalCount) return null;
+  return {
+    date: yesterdayStr,
+    doneCount,
+    totalCount,
+    dismissed: false
+  };
+}
+
+export function getActiveYesterdayDailyCatchUp(state, nowObj = new Date()) {
+  if (!state || typeof state !== "object") return null;
+  const todayStr = getLogicalTodayStr(nowObj);
+  const yesterdayStr = getAdjacentDateStr(todayStr, -1);
+  const normalized = normalizeYesterdayDailyCatchUp(state.yesterdayDailyCatchUp, yesterdayStr);
+  if (!normalized || normalized.dismissed) return null;
+  if (state.dailyStarsByDate && state.dailyStarsByDate[yesterdayStr]) return null;
+  if (isTravelDate(state, yesterdayStr)) return null;
+  return {
+    date: normalized.date,
+    doneCount: normalized.doneCount,
+    totalCount: normalized.totalCount
+  };
 }
 
 export function getStarStatusForDate(state, dateStr, hasActivity) {
@@ -1147,6 +1217,38 @@ export function mergeLocalAndCloudState(
     }
   }
 
+  const expectedCatchUpDate = isValidYmdString(mergedLastDailyResetDate)
+    ? getAdjacentDateStr(mergedLastDailyResetDate, -1)
+    : null;
+  let mergedYesterdayCatchUp = null;
+  if (
+    expectedCatchUpDate &&
+    !mergedStars[expectedCatchUpDate] &&
+    !mergedTravelDates[expectedCatchUpDate]
+  ) {
+    const catchUpCandidates = [
+      normalizeYesterdayDailyCatchUp(primary.yesterdayDailyCatchUp, expectedCatchUpDate),
+      normalizeYesterdayDailyCatchUp(secondary.yesterdayDailyCatchUp, expectedCatchUpDate)
+    ];
+    if (secondaryHasNewerDailyReset) {
+      catchUpCandidates.push(buildYesterdayDailyCatchUp(primary, secResetDate));
+    } else if (primaryHasNewerDailyReset) {
+      catchUpCandidates.push(buildYesterdayDailyCatchUp(secondary, priResetDate));
+    }
+    const validCandidates = catchUpCandidates.filter(Boolean);
+    if (validCandidates.length > 0) {
+      const best = validCandidates.reduce((acc, cur) =>
+        cur.doneCount > acc.doneCount ? cur : acc
+      );
+      mergedYesterdayCatchUp = {
+        date: expectedCatchUpDate,
+        doneCount: best.doneCount,
+        totalCount: best.totalCount,
+        dismissed: validCandidates.some((c) => Boolean(c.dismissed))
+      };
+    }
+  }
+
   return {
     ...primary,
     lastDailyResetDate: mergedLastDailyResetDate,
@@ -1164,6 +1266,7 @@ export function mergeLocalAndCloudState(
       (a, b) => new Date(a.timestamp || 0) - new Date(b.timestamp || 0)
     ),
     dailyStarsByDate: mergedStars,
+    yesterdayDailyCatchUp: mergedYesterdayCatchUp,
     dailyNotesByDate: mergedNotes,
     rerollsByDate: mergedRerolls,
     travelMode: Boolean(primary.travelMode),
