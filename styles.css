@@ -26,12 +26,12 @@
   --warning-bg: rgba(245, 158, 11, 0.14);
   --star-gold: #eab308;
   --star-gold-glyph: var(--star-gold);
-  --star-gold-glyph-shadow: 0 0 3px rgba(234, 179, 8, 0.35);
+  --star-gold-glyph-filter: drop-shadow(0 0 3px rgba(234, 179, 8, 0.35));
   --star-bg: rgba(234, 179, 8, 0.16);
   --star-silver: #94a3b8;
   --star-silver-bg: rgba(148, 163, 184, 0.16);
   --star-bronze: #d97706;
-  --star-bronze-glyph-shadow: 0 0 3px rgba(217, 119, 6, 0.35);
+  --star-bronze-glyph-filter: drop-shadow(0 0 3px rgba(217, 119, 6, 0.35));
   --star-bronze-bg: rgba(217, 119, 6, 0.16);
   --freeze-cyan: #38bdf8;
   --freeze-bg: rgba(56, 189, 248, 0.15);
@@ -357,13 +357,13 @@
   --warning: #b45309;
   --warning-bg: rgba(217, 119, 6, 0.12);
   --star-gold: #8f6700;
-  --star-gold-glyph: #eab308;
-  --star-gold-glyph-shadow: 0 0 1px rgba(120, 74, 0, 0.9);
+  --star-gold-glyph: #e0a100;
+  --star-gold-glyph-filter: none;
   --star-bg: rgba(234, 179, 8, 0.22);
   --star-silver: #526075;
   --star-silver-bg: rgba(100, 116, 139, 0.12);
   --star-bronze: #9a3412;
-  --star-bronze-glyph-shadow: 0 0 1px rgba(124, 45, 18, 0.25);
+  --star-bronze-glyph-filter: none;
   --star-bronze-bg: rgba(154, 52, 18, 0.13);
   --freeze-cyan: #0369a1;
   --freeze-bg: rgba(2, 132, 199, 0.12);
@@ -480,13 +480,13 @@
   --warning: #a16207;
   --warning-bg: rgba(202, 138, 4, 0.15);
   --star-gold: #8c6400;
-  --star-gold-glyph: #eab308;
-  --star-gold-glyph-shadow: 0 0 1px rgba(113, 63, 18, 0.9);
+  --star-gold-glyph: #e0a100;
+  --star-gold-glyph-filter: none;
   --star-bg: rgba(234, 179, 8, 0.24);
   --star-silver: #475569;
   --star-silver-bg: rgba(100, 116, 139, 0.14);
   --star-bronze: #8f3718;
-  --star-bronze-glyph-shadow: 0 0 1px rgba(124, 45, 18, 0.25);
+  --star-bronze-glyph-filter: none;
   --star-bronze-bg: rgba(143, 55, 24, 0.14);
   --freeze-cyan: #0369a1;
   --freeze-bg: rgba(2, 132, 199, 0.13);
@@ -719,13 +719,13 @@
   --warning: #7a5400;
   --warning-bg: #fff6cc;
   --star-gold: #7d5b00;
-  --star-gold-glyph: #f0b400;
-  --star-gold-glyph-shadow: 0 0 1px rgba(92, 58, 0, 0.95);
+  --star-gold-glyph: #d99b00;
+  --star-gold-glyph-filter: none;
   --star-bg: #fff3b0;
   --star-silver: #404040;
   --star-silver-bg: #e0e0e0;
   --star-bronze: #8c2d0c;
-  --star-bronze-glyph-shadow: 0 0 1px rgba(92, 26, 6, 0.3);
+  --star-bronze-glyph-filter: none;
   --star-bronze-bg: #f5d6c6;
   --freeze-cyan: #005570;
   --freeze-bg: #d4f1f4;
@@ -3267,7 +3267,6 @@ body {
 
 .cal-summary-star-icon.is-gold {
   color: var(--star-gold-glyph, var(--star-gold));
-  filter: drop-shadow(var(--star-gold-glyph-shadow, none));
 }
 
 .calendar-controls {
@@ -3481,7 +3480,7 @@ body {
   color: var(--star-gold-glyph, var(--star-gold));
   font-size: 0.78rem;
   line-height: 1;
-  filter: drop-shadow(var(--star-gold-glyph-shadow, 0 0 3px rgba(234, 179, 8, 0.35)));
+  filter: var(--star-gold-glyph-filter, drop-shadow(0 0 3px rgba(234, 179, 8, 0.35)));
 }
 
 .cal-star-inline.is-silver {
@@ -3491,7 +3490,7 @@ body {
 
 .cal-star-inline.is-bronze {
   color: var(--star-bronze);
-  filter: drop-shadow(var(--star-bronze-glyph-shadow, 0 0 3px rgba(217, 119, 6, 0.35)));
+  filter: var(--star-bronze-glyph-filter, drop-shadow(0 0 3px rgba(217, 119, 6, 0.35)));
 }
 
 .cal-freeze-inline {
@@ -3589,7 +3588,6 @@ body {
   border-radius: 4px;
   background: var(--star-bg);
   color: var(--star-gold-glyph, var(--star-gold));
-  text-shadow: var(--star-gold-glyph-shadow, none);
   border: 1px solid color-mix(in srgb, var(--star-gold-glyph, var(--star-gold)) 65%, transparent);
   font-weight: 700;
   line-height: 1.25;
@@ -3598,14 +3596,12 @@ body {
 .cal-star-tag.is-silver {
   background: var(--star-silver-bg);
   color: var(--star-silver);
-  text-shadow: none;
   border-color: color-mix(in srgb, var(--star-silver) 45%, transparent);
 }
 
 .cal-star-tag.is-bronze {
   background: var(--star-bronze-bg);
   color: var(--star-bronze);
-  text-shadow: none;
   border-color: color-mix(in srgb, var(--star-bronze) 45%, transparent);
 }
 
@@ -4934,7 +4930,7 @@ body {
 
 .stat-pill.is-gold #stat-daily-star-icon {
   color: var(--star-gold-glyph, var(--star-gold));
-  filter: drop-shadow(var(--star-gold-glyph-shadow, none));
+  filter: var(--star-gold-glyph-filter, none);
 }
 
 .stat-pill.is-gold #stat-daily-star-value {
